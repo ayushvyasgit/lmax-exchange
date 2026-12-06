@@ -219,15 +219,19 @@ button { cursor: pointer; }
   border-radius: 8px;
 }
 
-.level .depth {
+.level::before {
+  content: "";
   position: absolute;
-  inset: 2px auto 2px 0;
+  left: 0;
+  top: 2px;
+  bottom: 2px;
+  width: var(--depth);
   border-radius: 8px;
   z-index: 0;
 }
 
-.level.ask .depth { background: var(--sell-dim); }
-.level.bid .depth { background: var(--buy-dim); }
+.level.ask::before { background: var(--sell-dim); }
+.level.bid::before { background: var(--buy-dim); }
 .level.ask .px { color: #ffd0cb; }
 .level.bid .px { color: #c9f8df; }
 .level span { position: relative; z-index: 1; }
@@ -280,18 +284,6 @@ td.sell { color: var(--sell); }
 .blotter-view button { padding: 4px 8px; font-family: var(--sans); }
 
 .empty { color: var(--muted); padding: 8px 16px 16px; margin: 0; }
-
-.sr {
-  position: absolute;
-  width: 1px;
-  height: 1px;
-  padding: 0;
-  margin: -1px;
-  overflow: hidden;
-  clip: rect(0, 0, 0, 0);
-  white-space: nowrap;
-  border: 0;
-}
 
 @media (max-width: 980px) {
   .rail { flex-wrap: wrap; }
