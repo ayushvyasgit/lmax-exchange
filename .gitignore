@@ -1,0 +1,13 @@
+.gradle/
+build/
+backend/.gradle/
+backend/build/
+frontend/node_modules/
+frontend/dist/
+frontend/.vite/
+*.log
+.idea/
+.vscode/
+.DS_Store
+*.iml
+*.class
