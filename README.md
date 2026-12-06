@@ -80,6 +80,8 @@ Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force value
 
 The trading screen polls the book, the tape, and working orders. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. Sample liquidity rests a five-level ladder around a reference mid so the book is not empty. The screen is a view of the current process; nothing is durable until the journal exists.
 
+`./gradlew jmh` runs a one-level take (`exchange.perf.MatchingBenchmark`). CI does not run it, and this repo does not publish a latency number yet. See `docs/architecture.md` for the threading model and the disruptor seam.
+
 ```bash
 curl -s -X POST localhost:8080/api/v1/orders \
   -H 'content-type: application/json' \

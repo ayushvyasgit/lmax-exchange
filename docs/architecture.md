@@ -1,0 +1,89 @@
+# Architecture
+
+Day 1 is a working exchange slice: a deterministic matching engine, an HTTP ingress, and a trading screen. Later days replace the ingress thread with a disruptor and put a journal under the match. The matching rules should not have to change for that.
+
+## What runs today
+
+```
+browser  --poll-->  ExchangeHttpServer  -->  EngineGateway  -->  MatchingEngine
+                         |                         |
+                     JSON views            one business-logic thread
+```
+
+`ExchangeHttpServer` uses the JDK HTTP server. Its threads only parse JSON and format responses. Every read and every command goes through `EngineGateway.execute`, which queues work on a single thread named `business-logic-processor`. The book has no locks. That thread is the stand-in for the input disruptor: same single-writer rule, a blocking handoff instead of a ring buffer.
+
+`MatchingEngine` is the business logic processor. It owns order ids, trade ids, and a monotonic sequence. It does not read the clock and it does not generate random numbers. Two fresh engines fed the same `NewOrder` and `cancel` calls return equal `MatchResult` values, including ids. The determinism test locks that in.
+
+## Prices
+
+Prices are integer ticks. `Instrument.priceScale` says how many decimal places a tick represents. BTC-USD and ETH-USD use scale 2 and tick size 1, so the tick is one cent. XAU-USD uses scale 2 and tick size 10, so the tick is ten cents. `Price.parse` rejects signs, exponents, thousands separators, trailing dots, extra fractional digits, and non-positive values. The wire format is the decimal string (`"65000.00"`). The engine never sees that string.
+
+The UI parser in `frontend/src/lib/price.ts` follows the same rules. Keep the two in step when the scale rules change.
+
+## The book
+
+One `OrderBook` per symbol. Bids are a `TreeMap` ordered highest price first. Asks are ordered lowest price first. A price level is an `ArrayDeque`: the head is the oldest order and the next to be filled.
+
+A trade always prints at the resting order's price. An aggressive buy at 105 against a resting sell at 100 prints at 100.
+
+Resting policy:
+
+| Order | What happens to leftover quantity |
+| --- | --- |
+| Limit GTC | Rests at its limit |
+| Limit IOC | Expires. If nothing traded, the order is rejected `NO_LIQUIDITY` instead of being accepted and immediately expired |
+| Limit FOK | Fills completely or is rejected `FOK_NOT_FILLABLE` with an unchanged book |
+| Market | Never rests. Sweeps every opposite price. FOK still means all-or-nothing. Zero liquidity is `NO_LIQUIDITY` |
+
+Validation failures that can still be represented as an order (off-tick price, odd lot, market order that carried a price) are stored as `REJECTED` and consume an order id. A duplicate client order id does not consume an id: the engine throws `MatchingException` and the HTTP layer returns 409. Client order ids are unique per symbol, trimmed, and at most 64 visible ASCII characters. The same id may be reused on another symbol. A rejected order keeps its id, so the client cannot silently retry with it.
+
+Cancel of a missing id is 404. Cancel of an order that is not working is 409. Cancel removes the order from the middle of a level as well as from the head.
+
+Depth is aggregated: one row per price, with quantity and order count, best price first, capped by the caller's level count. The tape keeps the newest 200 prints per symbol.
+
+There are no accounts yet, so an order can trade against another order from the same caller. Self-trade prevention belongs with accounts.
+
+## HTTP contract
+
+Accepted orders return `201` with `{ order, trades, reports }`. Business rejects return `422` with the same shape and `order.status = REJECTED`. Malformed JSON, a bad price string, and a missing field return `400` with `{ code, message }` and create nothing. Unknown symbols and unknown orders return `404`.
+
+`GET /api/v1/orders?symbol=BTC-USD&working=true` is the blotter. `working=false` includes fills, cancels, and rejects for the life of the process. Terminal orders are not yet capped.
+
+Sequences on the book advance for accepts, trades, cancels, and rejects. An empty book that has never been touched has sequence 0.
+
+## The screen
+
+The Vite app proxies `/api` and `/health` to port 8080. It polls the book (12 levels), the tape (30 prints), and working orders about every 700ms, and it reloads immediately after a submit, a cancel, or sample liquidity. Clicking an ask prepares a buy limit at that price. Clicking a bid prepares a sell. The ticket repeats the tick and lot checks before the request leaves the browser.
+
+Sample liquidity is not a special admin endpoint. The UI posts ten good-till-cancel limits around a fixed mid (BTC 65000, ETH 3500, gold 2650) in one-dollar steps, which is a legal gold tick. Client order ids include a nonce so the button can be pressed again.
+
+## What is deliberately absent
+
+- No disruptor yet. The gateway's executor is the seam. `MatchingEngine` must stay free of threads, sockets, and clocks so a ring-buffer handler can call it directly.
+- No journal and no snapshot. Restarting the process forgets the book. The UI says so.
+- No WebSocket. The book on screen is a poll, which is why the roadmap still has a live WebSocket book unchecked.
+- No accounts, positions, or self-trade prevention.
+- No authentication. Do not expose this process beyond a local demo.
+- JMH is wired, but there is no published latency report. `./gradlew jmh` is not part of CI.
+
+## Next: input disruptor and journal
+
+Replace `EngineGateway`'s executor without changing match results.
+
+1. Define a mutable `IngressEvent` held in a preallocated ring: command kind (enter or cancel), the `NewOrder` fields, and slots the handler fills in with the `MatchResult` so the publisher can block on that slot instead of allocating a future per order.
+2. The single consumer is the business logic processor. It calls `MatchingEngine.submit` or `cancel` and writes the result into the event. Handlers behind it must not call the engine.
+3. Put a journaling handler in front of the match, on the same thread, so the bytes hit the log before the book mutates. Replay is: empty engine, read records in order, `submit` / `cancel`, assert the new trade ids equal the logged ones. That is the same property the in-memory determinism test already checks.
+4. A snapshot is a sequence number plus the working orders required to rebuild the book. Recovery loads the snapshot, then replays the journal after that sequence. Do this only after the journal format is stable.
+5. An output ring carries execution reports and depth deltas to a WebSocket publisher. The HTTP poll can stay until that publisher exists. The screen should switch the book and the tape to the socket and keep REST for the ticket and cancel.
+
+The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`) describe the property the disruptor has to keep: many producers, one writer, a consistent book.
+
+## Run
+
+```bash
+cd backend && ./gradlew test
+cd backend && ./gradlew run
+cd frontend && npm test && npm run dev
+```
+
+CI runs the backend tests and the frontend tests plus the production build. It does not run JMH.
