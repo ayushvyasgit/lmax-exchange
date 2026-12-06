@@ -11,3 +11,4 @@ The format is based on Keep a Changelog. The project will use semantic versionin
 - Repository scaffold, MIT license, and GitHub Actions CI that builds and tests the Java backend and the React frontend.
 - Domain model for tick prices, orders, trades, depth, and execution reports. Prices parse as integer ticks and reject off-tick or non-decimal input.
 - Price-time priority matching engine for limit, market, IOC, and fill-or-kill orders. Trades print at the resting price, and the same command stream replays to the same ids. Ingress is a single business-logic thread.
+- REST API for order entry, cancel, depth, and the trade tape. Prices travel as decimal strings. The HTTP threads hand every command to the single business-logic thread.

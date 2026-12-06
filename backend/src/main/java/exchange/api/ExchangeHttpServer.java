@@ -1,0 +1,379 @@
+package exchange.api;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.sun.net.httpserver.Headers;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpServer;
+import exchange.api.dto.ErrorDto;
+import exchange.api.dto.OrderDto;
+import exchange.api.dto.PlaceOrderRequest;
+import exchange.domain.Instrument;
+import exchange.domain.NewOrder;
+import exchange.domain.OrderStatus;
+import exchange.domain.OrderType;
+import exchange.domain.Price;
+import exchange.domain.PriceFormatException;
+import exchange.domain.TimeInForce;
+import exchange.engine.EngineGateway;
+import exchange.engine.MatchResult;
+import exchange.engine.MatchingEngine;
+import exchange.engine.MatchingException;
+
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.OutputStream;
+import java.net.InetSocketAddress;
+import java.net.URLDecoder;
+import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+/**
+ * REST ingress for the matching engine. The JDK server is multi-threaded;
+ * every command is handed to {@link EngineGateway} so the book stays single-threaded.
+ */
+public final class ExchangeHttpServer implements AutoCloseable {
+    public static final int MAX_BODY_BYTES = 65_536;
+    private static final int DEFAULT_DEPTH = 15;
+    private static final int DEFAULT_TRADE_LIMIT = 50;
+
+    private final HttpServer server;
+    private final EngineGateway gateway;
+    private final ViewMapper views = new ViewMapper();
+
+    public static ExchangeHttpServer start(int port) throws IOException {
+        return start(port, EngineGateway.create());
+    }
+
+    public static ExchangeHttpServer start(int port, EngineGateway gateway) throws IOException {
+        ExchangeHttpServer http = new ExchangeHttpServer(port, gateway);
+        http.server.start();
+        return http;
+    }
+
+    private ExchangeHttpServer(int port, EngineGateway gateway) throws IOException {
+        this.gateway = gateway;
+        this.server = HttpServer.create(new InetSocketAddress(port), 0);
+        this.server.createContext("/", this::handle);
+    }
+
+    public int port() {
+        return server.getAddress().getPort();
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+        gateway.close();
+    }
+
+    private void handle(HttpExchange exchange) throws IOException {
+        try {
+            String method = exchange.getRequestMethod();
+            String path = exchange.getRequestURI().getPath();
+            if ("OPTIONS".equals(method)) {
+                writeEmpty(exchange, 204);
+                return;
+            }
+            if ("/health".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                writeJson(exchange, 200, Map.of("status", "ok"));
+                return;
+            }
+            if ("/api/v1/instruments".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                writeJson(exchange, 200, gateway.execute(engine ->
+                        engine.instruments().stream().map(views::instrument).toList()));
+                return;
+            }
+            if ("/api/v1/orders".equals(path)) {
+                if ("POST".equals(method)) {
+                    place(exchange);
+                    return;
+                }
+                if ("GET".equals(method)) {
+                    listOrders(exchange);
+                    return;
+                }
+                methodNotAllowed(exchange);
+                return;
+            }
+            if (path.startsWith("/api/v1/orders/")) {
+                String idText = path.substring("/api/v1/orders/".length());
+                if (idText.isEmpty() || idText.indexOf('/') >= 0) {
+                    writeError(exchange, 404, "NOT_FOUND", "no such route");
+                    return;
+                }
+                long id = orderId(idText);
+                if ("GET".equals(method)) {
+                    getOrder(exchange, id);
+                    return;
+                }
+                if ("DELETE".equals(method)) {
+                    cancel(exchange, id);
+                    return;
+                }
+                methodNotAllowed(exchange);
+                return;
+            }
+            if (path.startsWith("/api/v1/books/")) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                book(exchange, path.substring("/api/v1/books/".length()));
+                return;
+            }
+            if ("/api/v1/trades".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                trades(exchange);
+                return;
+            }
+            writeError(exchange, 404, "NOT_FOUND", "no such route");
+        } catch (MatchingException ex) {
+            int status = switch (ex.code()) {
+                case UNKNOWN_INSTRUMENT, UNKNOWN_ORDER -> 404;
+                case DUPLICATE_CLIENT_ORDER_ID, ORDER_NOT_WORKING -> 409;
+            };
+            writeError(exchange, status, ex.code().name(), ex.getMessage());
+        } catch (PriceFormatException ex) {
+            writeError(exchange, 400, "INVALID_PRICE", ex.getMessage());
+        } catch (JsonProcessingException ex) {
+            writeError(exchange, 400, "BAD_REQUEST", "request body is not valid JSON");
+        } catch (IllegalArgumentException ex) {
+            writeError(exchange, 400, "BAD_REQUEST", ex.getMessage());
+        } catch (Exception ex) {
+            ex.printStackTrace();
+            writeError(exchange, 500, "INTERNAL", "unexpected error");
+        }
+    }
+
+    private void place(HttpExchange exchange) throws IOException {
+        PlaceOrderRequest request = Json.mapper().readValue(readBody(exchange), PlaceOrderRequest.class);
+        if (request == null) {
+            throw new IllegalArgumentException("request body is required");
+        }
+        PlaceOrderResponseBody response = gateway.execute(engine -> {
+            NewOrder command = toCommand(engine, request);
+            MatchResult result = engine.submit(command);
+            Instrument instrument = engine.requireInstrument(result.order().symbol());
+            return new PlaceOrderResponseBody(views.place(result, instrument), result.order().status());
+        });
+        int status = response.status == OrderStatus.REJECTED ? 422 : 201;
+        writeJson(exchange, status, response.body);
+    }
+
+    private void listOrders(HttpExchange exchange) throws IOException {
+        Map<String, String> query = query(exchange);
+        String symbol = required(query, "symbol");
+        boolean workingOnly = Boolean.parseBoolean(query.getOrDefault("working", "false"));
+        writeJson(exchange, 200, gateway.execute(engine -> {
+            Instrument instrument = engine.requireInstrument(symbol);
+            return views.orders(instrument.symbol(), engine.orders(symbol, workingOnly), instrument);
+        }));
+    }
+
+    private void getOrder(HttpExchange exchange, long id) throws IOException {
+        OrderDto dto = gateway.execute(engine -> engine.find(id)
+                .map(order -> views.order(order, engine.requireInstrument(order.symbol())))
+                .orElse(null));
+        if (dto == null) {
+            writeError(exchange, 404, "UNKNOWN_ORDER", "order " + id + " does not exist");
+            return;
+        }
+        writeJson(exchange, 200, dto);
+    }
+
+    private void cancel(HttpExchange exchange, long id) throws IOException {
+        OrderDto dto = gateway.execute(engine -> {
+            MatchResult result = engine.cancel(id);
+            return views.order(result.order(), engine.requireInstrument(result.order().symbol()));
+        });
+        writeJson(exchange, 200, dto);
+    }
+
+    private void book(HttpExchange exchange, String rawSymbol) throws IOException {
+        String symbol = decode(rawSymbol);
+        if (symbol.isBlank() || symbol.indexOf('/') >= 0) {
+            writeError(exchange, 404, "NOT_FOUND", "no such book");
+            return;
+        }
+        int depth = intParam(query(exchange), "depth", DEFAULT_DEPTH, 1, 100);
+        writeJson(exchange, 200, gateway.execute(engine -> {
+            Instrument instrument = engine.requireInstrument(symbol);
+            return views.depth(engine.depth(symbol, depth), instrument);
+        }));
+    }
+
+    private void trades(HttpExchange exchange) throws IOException {
+        Map<String, String> query = query(exchange);
+        String symbol = required(query, "symbol");
+        int limit = intParam(query, "limit", DEFAULT_TRADE_LIMIT, 1, 200);
+        writeJson(exchange, 200, gateway.execute(engine -> {
+            Instrument instrument = engine.requireInstrument(symbol);
+            return engine.trades(symbol, limit).stream().map(trade -> views.trade(trade, instrument)).toList();
+        }));
+    }
+
+    private static NewOrder toCommand(MatchingEngine engine, PlaceOrderRequest request) {
+        if (request.symbol() == null || request.symbol().isBlank()) {
+            throw new IllegalArgumentException("symbol is required");
+        }
+        if (request.side() == null) {
+            throw new IllegalArgumentException("side is required");
+        }
+        if (request.type() == null) {
+            throw new IllegalArgumentException("type is required");
+        }
+        if (request.quantity() == null) {
+            throw new IllegalArgumentException("quantity is required");
+        }
+        Instrument instrument = engine.requireInstrument(request.symbol());
+        TimeInForce timeInForce = request.timeInForce() == null ? TimeInForce.GTC : request.timeInForce();
+        boolean pricePresent = request.price() != null && !request.price().isBlank();
+        Long ticks = pricePresent ? Price.parse(request.price(), instrument.priceScale()) : null;
+        if (request.type() == OrderType.MARKET && pricePresent) {
+            throw new PriceFormatException("market orders must not include a price");
+        }
+        if (request.type() == OrderType.LIMIT && !pricePresent) {
+            throw new PriceFormatException("limit orders require a price");
+        }
+        return new NewOrder(
+                instrument.symbol(),
+                request.side(),
+                request.type(),
+                timeInForce,
+                ticks,
+                request.quantity(),
+                request.clientOrderId()
+        );
+    }
+
+    private static byte[] readBody(HttpExchange exchange) throws IOException {
+        try (InputStream in = exchange.getRequestBody()) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[1024];
+            int total = 0;
+            int read;
+            while ((read = in.read(buffer)) >= 0) {
+                total += read;
+                if (total > MAX_BODY_BYTES) {
+                    throw new IllegalArgumentException("request body is too large");
+                }
+                if (read > 0) {
+                    out.write(buffer, 0, read);
+                }
+            }
+            if (total == 0) {
+                throw new IllegalArgumentException("request body is required");
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static long orderId(String raw) {
+        try {
+            long id = Long.parseLong(raw);
+            if (id <= 0) {
+                throw new IllegalArgumentException("order id must be positive");
+            }
+            return id;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("order id must be an integer");
+        }
+    }
+
+    private static String required(Map<String, String> query, String name) {
+        String value = query.get(name);
+        if (value == null || value.isBlank()) {
+            throw new IllegalArgumentException(name + " is required");
+        }
+        return value;
+    }
+
+    private static int intParam(Map<String, String> query, String name, int fallback, int min, int max) {
+        String raw = query.get(name);
+        if (raw == null || raw.isBlank()) {
+            return fallback;
+        }
+        try {
+            int value = Integer.parseInt(raw);
+            if (value < min || value > max) {
+                throw new IllegalArgumentException(name + " must be between " + min + " and " + max);
+            }
+            return value;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException(name + " must be an integer");
+        }
+    }
+
+    private static Map<String, String> query(HttpExchange exchange) {
+        String raw = exchange.getRequestURI().getRawQuery();
+        if (raw == null || raw.isEmpty()) {
+            return Map.of();
+        }
+        Map<String, String> params = new LinkedHashMap<>();
+        for (String part : raw.split("&")) {
+            if (part.isEmpty()) {
+                continue;
+            }
+            int eq = part.indexOf('=');
+            String key = decode(eq < 0 ? part : part.substring(0, eq));
+            String value = decode(eq < 0 ? "" : part.substring(eq + 1));
+            params.put(key, value);
+        }
+        return params;
+    }
+
+    private static String decode(String value) {
+        return URLDecoder.decode(value, StandardCharsets.UTF_8);
+    }
+
+    private void methodNotAllowed(HttpExchange exchange) throws IOException {
+        writeError(exchange, 405, "METHOD_NOT_ALLOWED", "method is not allowed");
+    }
+
+    private void writeError(HttpExchange exchange, int status, String code, String message) throws IOException {
+        writeJson(exchange, status, new ErrorDto(code, message));
+    }
+
+    private void writeEmpty(HttpExchange exchange, int status) throws IOException {
+        applyHeaders(exchange, false);
+        exchange.sendResponseHeaders(status, -1);
+        exchange.close();
+    }
+
+    private void writeJson(HttpExchange exchange, int status, Object body) throws IOException {
+        byte[] bytes = Json.mapper().writeValueAsBytes(body);
+        applyHeaders(exchange, true);
+        exchange.sendResponseHeaders(status, bytes.length);
+        try (OutputStream out = exchange.getResponseBody()) {
+            out.write(bytes);
+        }
+    }
+
+    private static void applyHeaders(HttpExchange exchange, boolean json) {
+        Headers headers = exchange.getResponseHeaders();
+        headers.set("Access-Control-Allow-Origin", "*");
+        headers.set("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS");
+        headers.set("Access-Control-Allow-Headers", "Content-Type, Accept");
+        headers.set("Cache-Control", "no-store");
+        if (json) {
+            headers.set("Content-Type", "application/json; charset=utf-8");
+        }
+    }
+
+    /** Keeps the HTTP status decision next to the mapped body without a second engine call. */
+    private record PlaceOrderResponseBody(exchange.api.dto.PlaceOrderResponse body, OrderStatus status) {
+    }
+}

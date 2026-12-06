@@ -11,7 +11,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 - [x] Repository scaffold, license, and CI for the backend and the frontend
 - [x] Domain model for instruments, orders, trades, and prices
 - [x] Single-threaded price-time priority matching engine
-- [ ] REST order entry, cancel, depth, and trade tape
+- [x] REST order entry, cancel, depth, and trade tape
 - [ ] Web order ticket and live order book
 
 ### Ingress and egress
@@ -52,14 +52,37 @@ frontend/   TypeScript, React, Vite. The trading screen.
 
 Orders are serialized onto one business-logic thread. That thread is the stand-in for the input disruptor: callers block on a single-thread executor, and the book itself has no locks.
 
-## Run the tests
+## Run
 
 ```bash
 cd backend && ./gradlew test
+cd backend && ./gradlew run          # listens on 8080, or PORT / --port
 cd frontend && npm ci && npm test
+cd frontend && npm run dev           # http://localhost:5173, proxies /api and /health
 ```
 
-Continuous integration runs both suites on every push and pull request.
+Continuous integration runs both test suites, and the frontend production build, on every push and pull request.
+
+## HTTP API
+
+| Method | Path | Purpose |
+|--------|------|---------|
+| GET | `/health` | Process is up |
+| GET | `/api/v1/instruments` | Tradable symbols, scale, and tick |
+| POST | `/api/v1/orders` | Enter an order. `201` when accepted, `422` when the engine rejects it |
+| GET | `/api/v1/orders?symbol=BTC-USD&working=true` | Orders for a symbol |
+| GET | `/api/v1/orders/{id}` | One order |
+| DELETE | `/api/v1/orders/{id}` | Cancel a working order |
+| GET | `/api/v1/books/{symbol}?depth=15` | Aggregated depth, best price first |
+| GET | `/api/v1/trades?symbol=BTC-USD&limit=50` | Prints, newest first |
+
+Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force values are `BUY`/`SELL`, `LIMIT`/`MARKET`, and `GTC`/`IOC`/`FOK`. A market order omits `price`.
+
+```bash
+curl -s -X POST localhost:8080/api/v1/orders \
+  -H 'content-type: application/json' \
+  -d '{"symbol":"BTC-USD","side":"SELL","type":"LIMIT","timeInForce":"GTC","price":"65000.00","quantity":1}'
+```
 
 ## Instruments
 
