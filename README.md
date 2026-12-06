@@ -10,7 +10,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 
 - [x] Repository scaffold, license, and CI for the backend and the frontend
 - [x] Domain model for instruments, orders, trades, and prices
-- [ ] Single-threaded price-time priority matching engine
+- [x] Single-threaded price-time priority matching engine
 - [ ] REST order entry, cancel, depth, and trade tape
 - [ ] Web order ticket and live order book
 
@@ -70,3 +70,9 @@ Continuous integration runs both suites on every push and pull request.
 | XAU-USD | USD   | 0.10        |
 
 Prices are integer ticks so the match never uses floating point. A BTC price of `65000.00` is `6500000` ticks at scale 2.
+
+## Matching
+
+The book is price-time priority. A better price stands in front of a worse one, and at the same price the earlier order is filled first. A trade prints at the resting order's price. Good-till-cancel limits rest. IOC and market orders take what is available and expire the rest, or reject when nothing crosses. A fill-or-kill order fills entirely or not at all, and a rejected one does not print.
+
+Commands enter through one business-logic thread. That thread is the stand-in for the input disruptor. The book has no locks, and it does not read the clock.
