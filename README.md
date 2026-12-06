@@ -9,7 +9,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 ### Foundation
 
 - [x] Repository scaffold, license, and CI for the backend and the frontend
-- [ ] Domain model for instruments, orders, trades, and prices
+- [x] Domain model for instruments, orders, trades, and prices
 - [ ] Single-threaded price-time priority matching engine
 - [ ] REST order entry, cancel, depth, and trade tape
 - [ ] Web order ticket and live order book
