@@ -12,7 +12,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 - [x] Domain model for instruments, orders, trades, and prices
 - [x] Single-threaded price-time priority matching engine
 - [x] REST order entry, cancel, depth, and trade tape
-- [ ] Web order ticket and live order book
+- [x] Web order ticket and live order book
 
 ### Ingress and egress
 
@@ -77,6 +77,8 @@ Continuous integration runs both test suites, and the frontend production build,
 | GET | `/api/v1/trades?symbol=BTC-USD&limit=50` | Prints, newest first |
 
 Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force values are `BUY`/`SELL`, `LIMIT`/`MARKET`, and `GTC`/`IOC`/`FOK`. A market order omits `price`.
+
+The trading screen polls the book, the tape, and working orders. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. Sample liquidity rests a five-level ladder around a reference mid so the book is not empty. The screen is a view of the current process; nothing is durable until the journal exists.
 
 ```bash
 curl -s -X POST localhost:8080/api/v1/orders \

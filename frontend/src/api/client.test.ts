@@ -1,0 +1,61 @@
+import { describe, expect, it, vi } from "vitest";
+import { ApiError, createHttpClient } from "./client";
+
+function jsonResponse(status: number, body: unknown): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+describe("createHttpClient", () => {
+  it("posts an order and treats an engine reject as a result", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("/api/v1/orders");
+      expect(init?.method).toBe("POST");
+      expect(JSON.parse(String(init?.body))).toMatchObject({ symbol: "BTC-USD", side: "BUY", quantity: 1 });
+      return jsonResponse(422, {
+        order: { id: 4, status: "REJECTED", rejectReason: "NO_LIQUIDITY" },
+        trades: [],
+        reports: [],
+      });
+    });
+    const client = createHttpClient(fetchImpl, "");
+    const result = await client.place({
+      symbol: "BTC-USD",
+      side: "BUY",
+      type: "MARKET",
+      timeInForce: "IOC",
+      quantity: 1,
+    });
+    expect(result.order.status).toBe("REJECTED");
+  });
+
+  it("raises a coded error when the engine refuses the command", async () => {
+    const fetchImpl = vi.fn(async () =>
+      jsonResponse(409, { code: "DUPLICATE_CLIENT_ORDER_ID", message: "already in use" }),
+    );
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.cancel(3)).rejects.toMatchObject({
+      name: "ApiError",
+      status: 409,
+      code: "DUPLICATE_CLIENT_ORDER_ID",
+      message: "already in use",
+    } satisfies Partial<ApiError>);
+  });
+
+  it("loads the book and the working orders for a symbol", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.includes("/books/")) {
+        expect(url).toBe("http://exchange.test/api/v1/books/BTC-USD?depth=12");
+        return jsonResponse(200, { symbol: "BTC-USD", sequence: 2, bids: [], asks: [] });
+      }
+      expect(url).toBe("http://exchange.test/api/v1/orders?symbol=BTC-USD&working=true");
+      return jsonResponse(200, { symbol: "BTC-USD", orders: [{ id: 1 }] });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.book("BTC-USD", 12)).resolves.toMatchObject({ sequence: 2 });
+    await expect(client.orders("BTC-USD", true)).resolves.toEqual([{ id: 1 }]);
+  });
+});
