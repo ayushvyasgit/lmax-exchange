@@ -1,6 +1,6 @@
 # LMAX Exchange
 
-A small LMAX-style trading system: a single-threaded in-memory matching engine, a REST order-entry API, and a web trading screen. The engine is deterministic. The same orders, replayed in the same order, produce the same trades and ids. Clocks never enter the match.
+A small LMAX-style trading system: a single-threaded in-memory matching engine, a REST order-entry API, a market-data WebSocket, and a web trading screen. The engine is deterministic. The same orders, replayed in the same order, produce the same trades, ids, and positions. Clocks never enter the match.
 
 This is a learning system. It has no authentication, and the book lives in memory until the journal lands.
 
@@ -31,11 +31,11 @@ This is a learning system. It has no authentication, and the book lives in memor
 
 ### Trading UI
 
-- [ ] WebSocket market-data feed
-- [ ] Live order book driven by the WebSocket feed
-- [ ] Live trade tape
-- [ ] My orders and positions
-- [ ] Execution report stream
+- [x] WebSocket market-data feed
+- [x] Live order book driven by the WebSocket feed
+- [x] Live trade tape
+- [x] My orders and positions
+- [x] Execution report stream
 
 ### Performance
 
@@ -56,9 +56,9 @@ Orders are serialized onto one business-logic thread. That thread is the stand-i
 
 ```bash
 cd backend && ./gradlew test
-cd backend && ./gradlew run          # listens on 8080, or PORT / --port
+cd backend && ./gradlew run          # HTTP on 8080, websocket on 8081
 cd frontend && npm ci && npm test
-cd frontend && npm run dev           # http://localhost:5173, proxies /api and /health
+cd frontend && npm run dev           # http://localhost:5173, proxies /api, /health, and /ws
 ```
 
 Continuous integration runs both test suites, and the frontend production build, on every push and pull request.
@@ -75,10 +75,15 @@ Continuous integration runs both test suites, and the frontend production build,
 | DELETE | `/api/v1/orders/{id}` | Cancel a working order |
 | GET | `/api/v1/books/{symbol}?depth=15` | Aggregated depth, best price first |
 | GET | `/api/v1/trades?symbol=BTC-USD&limit=50` | Prints, newest first |
+| GET | `/api/v1/accounts` | Desk and taker accounts |
+| GET | `/api/v1/positions?account=TAKER` | Net positions, open cost, mark, and pnl |
+| GET | `/ws/v1/market` | WebSocket market-data feed on the websocket port |
 
-Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force values are `BUY`/`SELL`, `LIMIT`/`MARKET`, and `GTC`/`IOC`/`FOK`. A market order omits `price`.
+Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force values are `BUY`/`SELL`, `LIMIT`/`MARKET`, and `GTC`/`IOC`/`FOK`. A market order omits `price`. `accountId` is optional and defaults to `DESK`.
 
-The trading screen polls the book, the tape, and working orders. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. Sample liquidity rests a five-level ladder around a reference mid so the book is not empty. The screen is a view of the current process; nothing is durable until the journal exists.
+Two accounts exist: `DESK` and `TAKER`. Sample liquidity rests on `DESK`. The ticket defaults to `TAKER`, so a take shows a long on one account and a short on the other. A fill on a single account nets, including a self-trade, and the aggressor leg is applied first. Realized and unrealized pnl are integer tick-times-lot amounts, formatted with the instrument scale. The mark is the truncated mid when both sides are present, otherwise the only side, otherwise the last trade.
+
+The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. The screen is a view of the current process; nothing is durable until the journal exists. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
 
 `./gradlew jmh` runs a one-level take (`exchange.perf.MatchingBenchmark`). CI does not run it, and this repo does not publish a latency number yet. See `docs/architecture.md` for the threading model and the disruptor seam.
 

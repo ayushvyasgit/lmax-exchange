@@ -8,6 +8,9 @@ The format is based on Keep a Changelog. The project will use semantic versionin
 
 ### Added
 
+- Account positions. Fills update a net quantity, an open cost, and realized pnl in integer ticks. `GET /api/v1/accounts` and `GET /api/v1/positions` expose the desk and taker accounts, and order entry accepts `accountId`.
+- Market-data WebSocket on `/ws/v1/market`. A subscriber receives a snapshot, then book, trade, execution, and position messages. Subscribe and publish run on the business-logic thread.
+- Trading screen driven by that socket: live book, live tape, working orders, positions with a live mark, and an execution report stream. Sample liquidity rests on `DESK`; the ticket defaults to `TAKER`.
 - Repository scaffold, MIT license, and GitHub Actions CI that builds and tests the Java backend and the React frontend.
 - Domain model for tick prices, orders, trades, depth, and execution reports. Prices parse as integer ticks and reject off-tick or non-decimal input.
 - Price-time priority matching engine for limit, market, IOC, and fill-or-kill orders. Trades print at the resting price, and the same command stream replays to the same ids. Ingress is a single business-logic thread.

@@ -5,12 +5,15 @@ Day 1 is a working exchange slice: a deterministic matching engine, an HTTP ingr
 ## What runs today
 
 ```
-browser  --poll-->  ExchangeHttpServer  -->  EngineGateway  -->  MatchingEngine
-                         |                         |
-                     JSON views            one business-logic thread
+browser --REST-->  ExchangeHttpServer  -->  EngineGateway  -->  MatchingEngine
+browser --WS---->  MarketSocketServer --subscribe-->  same thread
+                         ^                      |
+                    writer thread          MarketDataHub.onMarket
 ```
 
 `ExchangeHttpServer` uses the JDK HTTP server. Its threads only parse JSON and format responses. Every read and every command goes through `EngineGateway.execute`, which queues work on a single thread named `business-logic-processor`. The book has no locks. That thread is the stand-in for the input disruptor: same single-writer rule, a blocking handoff instead of a ring buffer.
+
+`MarketSocketServer` speaks a small RFC 6455 subset on the next port (`WS_PORT` or `--ws-port`, default HTTP+1). The reader decodes masked client frames. Subscribe runs on the business-logic thread and enqueues a snapshot before any later command is published, so the client cannot miss a print between the snapshot and the next event. The listener must not call back into the engine and must not write the socket itself. A session writer drains a bounded queue; a slow consumer is closed. Marshalling still happens on the business-logic thread. An output disruptor would move that off the book later. The dev server proxies `/ws` to the socket port.
 
 `MatchingEngine` is the business logic processor. It owns order ids, trade ids, and a monotonic sequence. It does not read the clock and it does not generate random numbers. Two fresh engines fed the same `NewOrder` and `cancel` calls return equal `MatchResult` values, including ids. The determinism test locks that in.
 
@@ -41,7 +44,7 @@ Cancel of a missing id is 404. Cancel of an order that is not working is 409. Ca
 
 Depth is aggregated: one row per price, with quantity and order count, best price first, capped by the caller's level count. The tape keeps the newest 200 prints per symbol.
 
-There are no accounts yet, so an order can trade against another order from the same caller. Self-trade prevention belongs with accounts.
+Orders carry an account. A blank account is `DESK`. `TAKER` is the other built-in account. Unknown accounts are rejected before an order id is consumed. A trade applies the aggressor fill first, then the resting fill, at the same sequence. When one account is on both sides the two legs net, and the order of the legs is part of the result. Positions keep the open cost in tick-times-lot units. The average is that cost divided by the open quantity, truncating toward zero. Closing a slice removes `openCost * closing / openQuantity` of the cost. Unrealized pnl uses the open cost, not the truncated average. The mark is the integer mid, else the only side, else the last trade.
 
 ## HTTP contract
 
@@ -53,16 +56,16 @@ Sequences on the book advance for accepts, trades, cancels, and rejects. An empt
 
 ## The screen
 
-The Vite app proxies `/api` and `/health` to port 8080. It polls the book (12 levels), the tape (30 prints), and working orders about every 700ms, and it reloads immediately after a submit, a cancel, or sample liquidity. Clicking an ask prepares a buy limit at that price. Clicking a bid prepares a sell. The ticket repeats the tick and lot checks before the request leaves the browser.
+The Vite app proxies `/api` and `/health` to port 8080 and `/ws` to port 8081. The screen subscribes to one symbol and one account. The snapshot replaces the book, the tape, working orders, positions, and recent reports. Later messages update them in place. A book message recomputes unrealized pnl from the open cost and the live touch, using the same mid rule as the server. Clicking an ask prepares a buy limit at that price. Clicking a bid prepares a sell. The ticket repeats the tick and lot checks before the request leaves the browser. REST is still how an order is entered or cancelled. If the app is constructed without a socket, it polls instead, which is what the screen tests do.
 
-Sample liquidity is not a special admin endpoint. The UI posts ten good-till-cancel limits around a fixed mid (BTC 65000, ETH 3500, gold 2650) in one-dollar steps, which is a legal gold tick. Client order ids include a nonce so the button can be pressed again.
+Sample liquidity is not a special admin endpoint. The UI posts ten good-till-cancel limits on `DESK` around a fixed mid (BTC 65000, ETH 3500, gold 2650) in one-dollar steps, which is a legal gold tick. The ticket defaults to `TAKER`. Client order ids include a nonce so the button can be pressed again.
 
 ## What is deliberately absent
 
 - No disruptor yet. The gateway's executor is the seam. `MatchingEngine` must stay free of threads, sockets, and clocks so a ring-buffer handler can call it directly.
-- No journal and no snapshot. Restarting the process forgets the book. The UI says so.
-- No WebSocket. The book on screen is a poll, which is why the roadmap still has a live WebSocket book unchecked.
-- No accounts, positions, or self-trade prevention.
+- No journal and no snapshot. Restarting the process forgets the book. The brand line says the book is in memory.
+- No self-trade prevention. An account can trade with itself, and the position nets.
+- The market socket is a direct publisher, not an output disruptor. It does not yet carry a depth delta, only a trimmed snapshot of the book.
 - No authentication. Do not expose this process beyond a local demo.
 - JMH is wired, but there is no published latency report. `./gradlew jmh` is not part of CI.
 
@@ -74,7 +77,7 @@ Replace `EngineGateway`'s executor without changing match results.
 2. The single consumer is the business logic processor. It calls `MatchingEngine.submit` or `cancel` and writes the result into the event. Handlers behind it must not call the engine.
 3. Put a journaling handler in front of the match, on the same thread, so the bytes hit the log before the book mutates. Replay is: empty engine, read records in order, `submit` / `cancel`, assert the new trade ids equal the logged ones. That is the same property the in-memory determinism test already checks.
 4. A snapshot is a sequence number plus the working orders required to rebuild the book. Recovery loads the snapshot, then replays the journal after that sequence. Do this only after the journal format is stable.
-5. An output ring carries execution reports and depth deltas to a WebSocket publisher. The HTTP poll can stay until that publisher exists. The screen should switch the book and the tape to the socket and keep REST for the ticket and cancel.
+5. An output ring should take over the market socket's marshalling. The socket and the screen already exist. Move JSON encoding off the business-logic thread without changing the message types, and keep REST for the ticket and cancel.
 
 The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`) describe the property the disruptor has to keep: many producers, one writer, a consistent book.
 
