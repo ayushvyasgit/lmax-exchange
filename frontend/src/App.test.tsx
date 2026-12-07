@@ -61,6 +61,11 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
     instruments: vi.fn(async () => [bitcoin, ether]),
     book: vi.fn(async () => depth),
     trades: vi.fn(async () => [trade]),
+    accounts: vi.fn(async () => [
+      { id: "DESK", name: "Desk" },
+      { id: "TAKER", name: "Taker" },
+    ]),
+    positions: vi.fn(async () => []),
     orders: vi.fn(async () => [working]),
     place: vi.fn(async (order) => ({
       order: {

@@ -51,11 +51,29 @@ describe("createHttpClient", () => {
         expect(url).toBe("http://exchange.test/api/v1/books/BTC-USD?depth=12");
         return jsonResponse(200, { symbol: "BTC-USD", sequence: 2, bids: [], asks: [] });
       }
-      expect(url).toBe("http://exchange.test/api/v1/orders?symbol=BTC-USD&working=true");
+      expect(url.startsWith("http://exchange.test/api/v1/orders?symbol=BTC-USD&working=true")).toBe(true);
       return jsonResponse(200, { symbol: "BTC-USD", orders: [{ id: 1 }] });
     });
     const client = createHttpClient(fetchImpl, "http://exchange.test");
     await expect(client.book("BTC-USD", 12)).resolves.toMatchObject({ sequence: 2 });
     await expect(client.orders("BTC-USD", true)).resolves.toEqual([{ id: 1 }]);
+    await expect(client.orders("BTC-USD", true, "TAKER")).resolves.toEqual([{ id: 1 }]);
+    expect(String(fetchImpl.mock.calls.at(-1)?.[0])).toBe(
+      "http://exchange.test/api/v1/orders?symbol=BTC-USD&working=true&account=TAKER",
+    );
+  });
+
+  it("loads accounts and positions", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/accounts")) {
+        return jsonResponse(200, [{ id: "DESK", name: "Desk" }]);
+      }
+      expect(url).toBe("http://exchange.test/api/v1/positions?account=TAKER");
+      return jsonResponse(200, { account: "TAKER", positions: [] });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.accounts()).resolves.toEqual([{ id: "DESK", name: "Desk" }]);
+    await expect(client.positions("TAKER")).resolves.toEqual([]);
   });
 });

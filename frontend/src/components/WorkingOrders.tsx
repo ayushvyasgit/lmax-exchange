@@ -3,10 +3,12 @@ import { formatQuantity } from "../lib/price";
 
 export function WorkingOrders({
   orders,
+  account,
   busyId,
   onCancel,
 }: {
   orders: Order[];
+  account: string;
   busyId: number | null;
   onCancel: (id: number) => void;
 }) {
@@ -14,7 +16,7 @@ export function WorkingOrders({
     <section className="blotter-view" aria-label="Working orders">
       <header className="panel-head">
         <h2>Working orders</h2>
-        <p>{orders.length === 0 ? "Nothing resting" : `${orders.length} live`}</p>
+        <p>{orders.length === 0 ? `Nothing resting for ${account}` : `${orders.length} live`}</p>
       </header>
       {orders.length === 0 ? (
         <p className="empty">No working orders. A resting limit shows up here.</p>

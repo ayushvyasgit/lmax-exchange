@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Instrument, OrderType, PlaceOrderRequest, Side, TimeInForce } from "../types";
+import type { Account, Instrument, OrderType, PlaceOrderRequest, Side, TimeInForce } from "../types";
 import { formatTicks } from "../lib/price";
 import { hasErrors, validateTicket, type TicketErrors } from "../lib/validate";
 
@@ -15,12 +15,18 @@ export function OrderTicket({
   instrument,
   value,
   busy,
+  accounts,
+  account,
+  onAccount,
   onChange,
   onSubmit,
 }: {
   instrument: Instrument;
   value: TicketValue;
   busy: boolean;
+  accounts?: Account[];
+  account?: string;
+  onAccount?: (accountId: string) => void;
   onChange: (next: TicketValue) => void;
   onSubmit: (order: PlaceOrderRequest) => void;
 }) {
@@ -57,6 +63,9 @@ export function OrderTicket({
     };
     if (value.type === "LIMIT") {
       order.price = value.price.trim();
+    }
+    if (account) {
+      order.accountId = account;
     }
     onSubmit(order);
   }
@@ -125,6 +134,24 @@ export function OrderTicket({
         />
         {errors.quantity ? <small>{errors.quantity}</small> : null}
       </label>
+
+      {accounts && accounts.length > 0 ? (
+        <label className="field">
+          <span>Account</span>
+          <select
+            aria-label="Account"
+            value={account}
+            disabled={busy}
+            onChange={(event) => onAccount?.(event.target.value)}
+          >
+            {accounts.map((item) => (
+              <option key={item.id} value={item.id}>
+                {item.name}
+              </option>
+            ))}
+          </select>
+        </label>
+      ) : null}
 
       <label className="field">
         <span>Time in force</span>

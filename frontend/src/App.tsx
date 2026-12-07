@@ -1,12 +1,15 @@
 import { useEffect, useState } from "react";
 import { httpClient, type ExchangeApi } from "./api/client";
+import { browserMarket, type MarketConnect } from "./api/stream";
 import { ExecBanner } from "./components/ExecBanner";
+import { Executions } from "./components/Executions";
 import { OrderBook } from "./components/OrderBook";
 import { OrderTicket, type TicketValue } from "./components/OrderTicket";
+import { Positions } from "./components/Positions";
 import { TradeTape } from "./components/TradeTape";
 import { WorkingOrders } from "./components/WorkingOrders";
 import { sampleLiquidity } from "./lib/seed";
-import type { Instrument, PlaceOrderRequest, PlaceOrderResponse, Side } from "./types";
+import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side } from "./types";
 import { useMarket } from "./useMarket";
 
 const EMPTY_TICKET: TicketValue = {
@@ -17,6 +20,11 @@ const EMPTY_TICKET: TicketValue = {
   quantity: "1",
 };
 
+const FALLBACK_ACCOUNTS: Account[] = [
+  { id: "DESK", name: "Desk" },
+  { id: "TAKER", name: "Taker" },
+];
+
 let orderNonce = 0;
 
 function nextClientOrderId(): string {
@@ -24,8 +32,19 @@ function nextClientOrderId(): string {
   return `ui-${Date.now().toString(36)}-${orderNonce}`;
 }
 
-export function App({ client = httpClient, pollMs = 700 }: { client?: ExchangeApi; pollMs?: number }) {
+export function App({
+  client = httpClient,
+  pollMs = 700,
+  market,
+}: {
+  client?: ExchangeApi;
+  pollMs?: number;
+  market?: MarketConnect | null;
+}) {
+  const feed = market === undefined ? (client === httpClient ? browserMarket : null) : market;
   const [instruments, setInstruments] = useState<Instrument[]>([]);
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [account, setAccount] = useState("TAKER");
   const [symbol, setSymbol] = useState("BTC-USD");
   const [loadError, setLoadError] = useState<string | null>(null);
   const [ticket, setTicket] = useState<TicketValue>(EMPTY_TICKET);
@@ -33,18 +52,30 @@ export function App({ client = httpClient, pollMs = 700 }: { client?: ExchangeAp
   const [cancelId, setCancelId] = useState<number | null>(null);
   const [result, setResult] = useState<PlaceOrderResponse | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
-  const { book, trades, orders, health, reload } = useMarket(client, symbol, pollMs);
+  const instrument = instruments.find((item) => item.symbol === symbol) ?? null;
+  const { book, trades, orders, positions, reports, health, reload } = useMarket(
+    client,
+    symbol,
+    pollMs,
+    account,
+    feed,
+    instrument?.priceScale ?? 2,
+  );
 
   useEffect(() => {
     let cancelled = false;
-    client
-      .instruments()
-      .then((list) => {
+    Promise.all([
+      client.instruments(),
+      client.accounts().catch(() => FALLBACK_ACCOUNTS),
+    ])
+      .then(([list, loaded]) => {
         if (cancelled) {
           return;
         }
         setInstruments(list);
+        setAccounts(loaded.length > 0 ? loaded : FALLBACK_ACCOUNTS);
         setSymbol((current) => (list.some((item) => item.symbol === current) ? current : (list[0]?.symbol ?? current)));
+        setAccount((current) => (loaded.some((item) => item.id === current) ? current : (loaded[0]?.id ?? current)));
       })
       .catch((error: unknown) => {
         if (!cancelled) {
@@ -55,8 +86,6 @@ export function App({ client = httpClient, pollMs = 700 }: { client?: ExchangeAp
       cancelled = true;
     };
   }, [client]);
-
-  const instrument = instruments.find((item) => item.symbol === symbol) ?? null;
 
   function chooseSymbol(next: string) {
     setSymbol(next);
@@ -126,6 +155,9 @@ export function App({ client = httpClient, pollMs = 700 }: { client?: ExchangeAp
     );
   }
 
+  const shownReports = reports.length > 0 ? reports : (result?.reports ?? []);
+  const feedLabel = feed ? (health === "up" ? "Feed live" : "Feed down") : health === "up" ? "Engine live" : "Engine down";
+
   return (
     <div className="pit">
       <header className="rail">
@@ -149,18 +181,27 @@ export function App({ client = httpClient, pollMs = 700 }: { client?: ExchangeAp
           ))}
         </nav>
         <div className="rail-meta">
-          <button type="button" className="seed" onClick={() => void seed()} disabled={busy}>
+          <button type="button" className="seed" title="Rests a ladder on DESK" onClick={() => void seed()} disabled={busy}>
             Sample liquidity
           </button>
           <span className={health === "up" ? "pulse up" : "pulse down"} role="status">
-            {health === "up" ? "Engine live" : "Engine down"}
+            {feedLabel}
           </span>
         </div>
       </header>
 
       <div className="workspace">
         <section className="panel ticket">
-          <OrderTicket instrument={instrument} value={ticket} busy={busy} onChange={setTicket} onSubmit={(order) => void submit(order)} />
+          <OrderTicket
+            instrument={instrument}
+            value={ticket}
+            busy={busy}
+            accounts={accounts}
+            account={account}
+            onAccount={setAccount}
+            onChange={setTicket}
+            onSubmit={(order) => void submit(order)}
+          />
           <ExecBanner result={result} error={formError} />
         </section>
         <section className="panel book">
@@ -170,7 +211,13 @@ export function App({ client = httpClient, pollMs = 700 }: { client?: ExchangeAp
           <TradeTape trades={trades} />
         </section>
         <section className="panel blotter">
-          <WorkingOrders orders={orders} busyId={cancelId} onCancel={(id) => void cancel(id)} />
+          <WorkingOrders orders={orders} account={account} busyId={cancelId} onCancel={(id) => void cancel(id)} />
+        </section>
+        <section className="panel positions">
+          <Positions positions={positions} account={account} />
+        </section>
+        <section className="panel execs">
+          <Executions reports={shownReports} />
         </section>
       </div>
     </div>

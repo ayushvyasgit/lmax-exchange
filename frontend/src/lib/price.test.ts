@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { formatQuantity, formatTicks, parseDecimal } from "./price";
+import { formatQuantity, formatSigned, formatTicks, parseDecimal, parseSigned } from "./price";
 
 describe("price ticks", () => {
   it.each([
@@ -23,6 +23,15 @@ describe("price ticks", () => {
     [265010, 2, "2650.10"],
   ])("formats %s at scale %s", (ticks, scale, text) => {
     expect(formatTicks(ticks, scale)).toBe(text);
+  });
+
+  it("formats a signed pnl and reads it back", () => {
+    expect(formatSigned(0, 2)).toBe("0.00");
+    expect(formatSigned(150, 2)).toBe("1.50");
+    expect(formatSigned(-150, 2)).toBe("-1.50");
+    expect(parseSigned("-1.50", 2)).toBe(-150);
+    expect(parseSigned("0.00", 2)).toBe(0);
+    expect(parseSigned("100.00", 2)).toBe(10000);
   });
 
   it("round-trips cents", () => {

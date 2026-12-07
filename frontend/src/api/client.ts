@@ -1,10 +1,12 @@
 import type {
+  Account,
   Depth,
   Instrument,
   Order,
   OrdersResponse,
   PlaceOrderRequest,
   PlaceOrderResponse,
+  Position,
   Trade,
 } from "../types";
 
@@ -20,12 +22,19 @@ export class ApiError extends Error {
   }
 }
 
+interface PositionsResponse {
+  account: string;
+  positions: Position[];
+}
+
 export interface ExchangeApi {
   health(): Promise<{ status: string }>;
   instruments(): Promise<Instrument[]>;
+  accounts(): Promise<Account[]>;
   book(symbol: string, depth: number): Promise<Depth>;
   trades(symbol: string, limit: number): Promise<Trade[]>;
-  orders(symbol: string, working: boolean): Promise<Order[]>;
+  orders(symbol: string, working: boolean, account?: string): Promise<Order[]>;
+  positions(account: string): Promise<Position[]>;
   place(order: PlaceOrderRequest): Promise<PlaceOrderResponse>;
   cancel(id: number): Promise<Order>;
 }
@@ -65,17 +74,27 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
   return {
     health: () => request("/health", undefined, [200]),
     instruments: () => request("/api/v1/instruments", undefined, [200]),
+    accounts: () => request("/api/v1/accounts", undefined, [200]),
     book: (symbol, depth) =>
       request(`/api/v1/books/${encodeURIComponent(symbol)}?depth=${depth}`, undefined, [200]),
     trades: (symbol, limit) =>
       request(`/api/v1/trades?symbol=${encodeURIComponent(symbol)}&limit=${limit}`, undefined, [200]),
-    orders: async (symbol, working) => {
+    orders: async (symbol, working, account) => {
+      const accountQuery = account ? `&account=${encodeURIComponent(account)}` : "";
       const body = await request<OrdersResponse>(
-        `/api/v1/orders?symbol=${encodeURIComponent(symbol)}&working=${working}`,
+        `/api/v1/orders?symbol=${encodeURIComponent(symbol)}&working=${working}${accountQuery}`,
         undefined,
         [200],
       );
       return body.orders;
+    },
+    positions: async (account) => {
+      const body = await request<PositionsResponse>(
+        `/api/v1/positions?account=${encodeURIComponent(account)}`,
+        undefined,
+        [200],
+      );
+      return body.positions;
     },
     place: (order) =>
       request("/api/v1/orders", { method: "POST", body: JSON.stringify(order) }, [201, 422]),

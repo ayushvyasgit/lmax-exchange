@@ -45,6 +45,28 @@ export function formatTicks(ticks: number, scale: number): string {
   return `${whole}.${String(fraction).padStart(scale, "0")}`;
 }
 
+export function formatSigned(ticks: number, scale: number): string {
+  if (!Number.isSafeInteger(ticks)) {
+    throw new Error("ticks must be an integer");
+  }
+  if (ticks < 0) {
+    return `-${formatTicks(-ticks, scale)}`;
+  }
+  return formatTicks(ticks, scale);
+}
+
+/** Parses a pnl string. Zero is allowed; a leading minus flips the ticks. */
+export function parseSigned(text: string, scale: number): number {
+  const value = text.trim();
+  const negative = value.startsWith("-");
+  const magnitude = negative ? value.slice(1) : value;
+  if (magnitude === "0" || /^0\.0+$/.test(magnitude)) {
+    return 0;
+  }
+  const ticks = parseDecimal(magnitude, scale);
+  return negative ? -ticks : ticks;
+}
+
 export function formatQuantity(quantity: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 0 }).format(quantity);
 }

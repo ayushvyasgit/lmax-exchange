@@ -25,10 +25,34 @@ export interface Instrument {
   lotSize: number;
 }
 
+export interface Account {
+  id: string;
+  name: string;
+}
+
+export type Exposure = "LONG" | "SHORT" | "FLAT";
+
+export interface Position {
+  accountId: string;
+  symbol: string;
+  netQuantity: number;
+  exposure: Exposure;
+  averagePrice: string | null;
+  openCost: string;
+  realizedPnl: string;
+  unrealizedPnl: string | null;
+  markPrice: string | null;
+  buyQuantity: number;
+  sellQuantity: number;
+  tradeCount: number;
+  sequence: number;
+}
+
 export interface Order {
   id: number;
   clientOrderId: string | null;
   symbol: string;
+  accountId?: string;
   side: Side;
   type: OrderType;
   timeInForce: TimeInForce;
@@ -67,9 +91,16 @@ export interface Depth {
 
 export interface ExecutionReport {
   orderId: number;
+  clientOrderId?: string | null;
+  symbol?: string;
+  accountId?: string;
   execType: ExecType;
   orderStatus: OrderStatus;
   side: Side;
+  type?: OrderType;
+  timeInForce?: TimeInForce;
+  price?: string | null;
+  orderQuantity?: number;
   lastQuantity: number;
   lastPrice: string | null;
   cumulativeQuantity: number;
@@ -88,6 +119,7 @@ export interface PlaceOrderRequest {
   price?: string;
   quantity: number;
   clientOrderId?: string;
+  accountId?: string;
 }
 
 export interface PlaceOrderResponse {

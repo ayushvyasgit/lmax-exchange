@@ -13,6 +13,7 @@ describe("sampleLiquidity", () => {
       expect(ticks % 10).toBe(0);
     }
     expect(new Set(orders.map((order) => order.clientOrderId)).size).toBe(10);
+    expect(orders.every((order) => order.accountId === "DESK")).toBe(true);
   });
 
   it("returns nothing for an unknown symbol", () => {
