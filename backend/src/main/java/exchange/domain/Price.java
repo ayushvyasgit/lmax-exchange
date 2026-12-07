@@ -60,6 +60,16 @@ public final class Price {
         }
     }
 
+    public static String formatSigned(long ticks, int scale) {
+        if (ticks == Long.MIN_VALUE) {
+            throw new IllegalArgumentException("ticks are out of range");
+        }
+        if (ticks < 0) {
+            return "-" + format(-ticks, scale);
+        }
+        return format(ticks, scale);
+    }
+
     public static String format(long ticks, int scale) {
         requireScale(scale);
         if (ticks < 0) {

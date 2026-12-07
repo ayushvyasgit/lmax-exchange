@@ -89,6 +89,16 @@ class PriceTest {
     }
 
     @Test
+    void formatsASignedPnlWithoutChangingThePositivePath() {
+        assertEquals("0.00", Price.formatSigned(0, 2));
+        assertEquals("1.50", Price.formatSigned(150, 2));
+        assertEquals("-1.50", Price.formatSigned(-150, 2));
+        assertEquals("-42", Price.formatSigned(-42, 0));
+        assertThrows(IllegalArgumentException.class, () -> Price.formatSigned(Long.MIN_VALUE, 2));
+        assertThrows(IllegalArgumentException.class, () -> Price.formatSigned(1, 9));
+    }
+
+    @Test
     void tickAlignmentUsesTheInstrumentTick() {
         assertTrue(Price.isTickAligned(265010, 10));
         assertFalse(Price.isTickAligned(265011, 10));
