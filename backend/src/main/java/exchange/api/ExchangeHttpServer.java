@@ -44,20 +44,31 @@ public final class ExchangeHttpServer implements AutoCloseable {
 
     private final HttpServer server;
     private final EngineGateway gateway;
+    private final boolean ownsGateway;
     private final ViewMapper views = new ViewMapper();
 
     public static ExchangeHttpServer start(int port) throws IOException {
-        return start(port, EngineGateway.create());
+        return start(port, EngineGateway.create(), true);
     }
 
     public static ExchangeHttpServer start(int port, EngineGateway gateway) throws IOException {
-        ExchangeHttpServer http = new ExchangeHttpServer(port, gateway);
+        return start(port, gateway, true);
+    }
+
+    /** The caller owns the gateway and will close it after this server stops. */
+    public static ExchangeHttpServer startShared(int port, EngineGateway gateway) throws IOException {
+        return start(port, gateway, false);
+    }
+
+    private static ExchangeHttpServer start(int port, EngineGateway gateway, boolean ownsGateway) throws IOException {
+        ExchangeHttpServer http = new ExchangeHttpServer(port, gateway, ownsGateway);
         http.server.start();
         return http;
     }
 
-    private ExchangeHttpServer(int port, EngineGateway gateway) throws IOException {
+    private ExchangeHttpServer(int port, EngineGateway gateway, boolean ownsGateway) throws IOException {
         this.gateway = gateway;
+        this.ownsGateway = ownsGateway;
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
         this.server.createContext("/", this::handle);
     }
@@ -69,7 +80,9 @@ public final class ExchangeHttpServer implements AutoCloseable {
     @Override
     public void close() {
         server.stop(0);
-        gateway.close();
+        if (ownsGateway) {
+            gateway.close();
+        }
     }
 
     private void handle(HttpExchange exchange) throws IOException {

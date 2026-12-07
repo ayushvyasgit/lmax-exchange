@@ -15,4 +15,15 @@ class ExchangeApplicationTest {
         assertThrows(IllegalArgumentException.class, () -> ExchangeApplication.resolvePort(new String[0], "nope"));
         assertThrows(IllegalArgumentException.class, () -> ExchangeApplication.resolvePort(new String[0], "70000"));
     }
+
+    @Test
+    void theWebsocketPortFollowsHttpUnlessItIsSet() {
+        assertEquals(8081, ExchangeApplication.resolveWsPort(new String[0], null, 8080));
+        assertEquals(0, ExchangeApplication.resolveWsPort(new String[0], null, 0));
+        assertEquals(9091, ExchangeApplication.resolveWsPort(new String[0], "9091", 8080));
+        assertEquals(7001, ExchangeApplication.resolveWsPort(new String[]{"--ws-port", "7001"}, "9091", 8080));
+        assertThrows(IllegalArgumentException.class, () -> ExchangeApplication.resolveWsPort(new String[]{"--ws-port"}, null, 8080));
+        assertThrows(IllegalArgumentException.class, () -> ExchangeApplication.resolveWsPort(new String[0], "8080", 8080));
+        assertThrows(IllegalArgumentException.class, () -> ExchangeApplication.resolveWsPort(new String[0], null, 65535));
+    }
 }
