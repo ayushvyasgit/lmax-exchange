@@ -142,7 +142,7 @@ public final class ExchangeHttpServer implements AutoCloseable {
             writeError(exchange, 404, "NOT_FOUND", "no such route");
         } catch (MatchingException ex) {
             int status = switch (ex.code()) {
-                case UNKNOWN_INSTRUMENT, UNKNOWN_ORDER -> 404;
+                case UNKNOWN_INSTRUMENT, UNKNOWN_ORDER, UNKNOWN_ACCOUNT -> 404;
                 case DUPLICATE_CLIENT_ORDER_ID, ORDER_NOT_WORKING -> 409;
             };
             writeError(exchange, status, ex.code().name(), ex.getMessage());

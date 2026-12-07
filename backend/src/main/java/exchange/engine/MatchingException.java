@@ -4,6 +4,7 @@ package exchange.engine;
 public final class MatchingException extends RuntimeException {
     public enum Code {
         UNKNOWN_INSTRUMENT,
+        UNKNOWN_ACCOUNT,
         DUPLICATE_CLIENT_ORDER_ID,
         UNKNOWN_ORDER,
         ORDER_NOT_WORKING

@@ -119,13 +119,15 @@ class PositionBookTest {
     @Test
     void rejectsABlankFillAndASequenceThatDoesNotAdvance() {
         book.apply("DESK", "BTC-USD", Side.BUY, 10, 1, 5);
-        assertThrows(IllegalArgumentException.class, () -> book.apply("DESK", "BTC-USD", Side.BUY, 10, 1, 5));
+        Position secondLeg = book.apply("DESK", "BTC-USD", Side.SELL, 10, 1, 5);
+        assertTrue(secondLeg.isFlat());
+        assertEquals(0, secondLeg.realizedPnlTicks());
         assertThrows(IllegalArgumentException.class, () -> book.apply("DESK", "BTC-USD", Side.BUY, 10, 1, 4));
         assertThrows(IllegalArgumentException.class, () -> book.apply(" ", "BTC-USD", Side.BUY, 10, 1, 6));
         assertThrows(IllegalArgumentException.class, () -> book.apply("DESK", "BTC-USD", null, 10, 1, 6));
         assertThrows(IllegalArgumentException.class, () -> book.apply("DESK", "BTC-USD", Side.BUY, 0, 1, 6));
         assertThrows(IllegalArgumentException.class, () -> book.apply("DESK", "BTC-USD", Side.BUY, 10, 0, 6));
-        assertEquals(1, book.find("DESK", "BTC-USD").orElseThrow().tradeCount());
+        assertEquals(2, book.find("DESK", "BTC-USD").orElseThrow().tradeCount());
     }
 
     @Test

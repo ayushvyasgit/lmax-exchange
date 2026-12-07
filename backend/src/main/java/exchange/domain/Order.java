@@ -16,7 +16,8 @@ public record Order(
         long executedQuantity,
         OrderStatus status,
         RejectReason rejectReason,
-        long sequence
+        long sequence,
+        String accountId
 ) {
     public Order {
         if (id <= 0) {
@@ -74,6 +75,41 @@ public record Order(
             clientOrderId = null;
         }
         symbol = symbol.trim();
+        accountId = AccountIds.canonical(accountId);
+        if (accountId == null) {
+            throw new IllegalArgumentException("account id is required");
+        }
+    }
+
+    public Order(
+            long id,
+            String clientOrderId,
+            String symbol,
+            Side side,
+            OrderType type,
+            TimeInForce timeInForce,
+            Long priceTicks,
+            long quantity,
+            long executedQuantity,
+            OrderStatus status,
+            RejectReason rejectReason,
+            long sequence
+    ) {
+        this(
+                id,
+                clientOrderId,
+                symbol,
+                side,
+                type,
+                timeInForce,
+                priceTicks,
+                quantity,
+                executedQuantity,
+                status,
+                rejectReason,
+                sequence,
+                AccountIds.DESK
+        );
     }
 
     public long leavesQuantity() {
@@ -133,7 +169,8 @@ public record Order(
                 executed,
                 nextStatus,
                 reason,
-                sequence
+                sequence,
+                accountId
         );
     }
 }

@@ -1,5 +1,8 @@
 package exchange.engine;
 
+import exchange.domain.Account;
+import exchange.domain.AccountIds;
+import exchange.domain.AccountRegistry;
 import exchange.domain.DepthSnapshot;
 import exchange.domain.ExecType;
 import exchange.domain.ExecutionReport;
@@ -10,13 +13,17 @@ import exchange.domain.Order;
 import exchange.domain.OrderStatus;
 import exchange.domain.OrderType;
 import exchange.domain.OrderValidator;
+import exchange.domain.Position;
+import exchange.domain.PositionBook;
 import exchange.domain.RejectReason;
 import exchange.domain.TimeInForce;
 import exchange.domain.Trade;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -24,33 +31,63 @@ import java.util.Optional;
 /**
  * Single-threaded price-time matcher. Call it from one thread only; {@link EngineGateway}
  * is the ingress that enforces that. Ids and sequences come from counters, not from the clock,
- * so two engines fed the same commands produce the same trades.
+ * so two engines fed the same commands produce the same trades and the same positions.
  */
 public final class MatchingEngine {
+    public static final int MARKET_DEPTH = 100;
+    public static final int MAX_REPORTS = 100;
+
     private final InstrumentRegistry instruments;
+    private final AccountRegistry accountRegistry;
+    private final PositionBook positionBook = new PositionBook();
     private final Map<String, OrderBook> books = new HashMap<>();
     private final Map<Long, Order> orders = new HashMap<>();
     private final Map<String, Long> clientOrderIds = new HashMap<>();
+    private final Map<String, ArrayDeque<ExecutionReport>> recentReports = new HashMap<>();
+    private MarketListener marketListener = MarketListener.NONE;
     private long nextOrderId = 1;
     private long nextTradeId = 1;
     private long nextSequence = 1;
 
     public MatchingEngine(InstrumentRegistry instruments) {
+        this(instruments, AccountRegistry.defaults());
+    }
+
+    public MatchingEngine(InstrumentRegistry instruments, AccountRegistry accounts) {
         this.instruments = instruments;
+        this.accountRegistry = accounts;
     }
 
     public static MatchingEngine withDefaults() {
         return new MatchingEngine(InstrumentRegistry.defaults());
     }
 
+    public void setMarketListener(MarketListener listener) {
+        this.marketListener = listener == null ? MarketListener.NONE : listener;
+    }
+
     public List<Instrument> instruments() {
         return instruments.all();
+    }
+
+    public List<Account> accounts() {
+        return accountRegistry.all();
     }
 
     public Instrument requireInstrument(String symbol) {
         return instruments.find(symbol).orElseThrow(() -> new MatchingException(
                 MatchingException.Code.UNKNOWN_INSTRUMENT,
                 "unknown symbol " + symbol));
+    }
+
+    public Account requireAccount(String accountId) {
+        String id = AccountIds.canonical(accountId);
+        if (id == null) {
+            throw new IllegalArgumentException("account id is required");
+        }
+        return accountRegistry.find(id).orElseThrow(() -> new MatchingException(
+                MatchingException.Code.UNKNOWN_ACCOUNT,
+                "unknown account " + id));
     }
 
     public MatchResult submit(NewOrder command) {
@@ -65,6 +102,7 @@ public final class MatchingEngine {
         }
 
         Instrument instrument = requireInstrument(command.symbol());
+        String accountId = resolveAccount(command.accountId());
         String clientOrderId = usableClientOrderId(command.clientOrderId());
         Optional<RejectReason> invalid = OrderValidator.validate(command, instrument);
         if (clientOrderId != null && clientOrderIds.containsKey(clientKey(instrument.symbol(), clientOrderId))) {
@@ -87,7 +125,8 @@ public final class MatchingEngine {
                 0,
                 OrderStatus.NEW,
                 null,
-                sequence
+                sequence,
+                accountId
         );
         if (invalid.isPresent()) {
             return storeReject(instrument, incoming.reject(invalid.get()));
@@ -104,6 +143,7 @@ public final class MatchingEngine {
 
         List<Trade> trades = new ArrayList<>();
         List<ExecutionReport> reports = new ArrayList<>();
+        List<Position> changed = new ArrayList<>();
         orders.put(incoming.id(), incoming);
         rememberClient(incoming);
         book.noteSequence(sequence);
@@ -137,6 +177,20 @@ public final class MatchingEngine {
                     aggressor, ExecType.TRADE, take.quantity(), take.priceTicks(), tradeId, null, tradeSequence));
             reports.add(ExecutionReport.of(
                     take.resting(), ExecType.TRADE, take.quantity(), take.priceTicks(), tradeId, null, tradeSequence));
+            changed.add(positionBook.apply(
+                    aggressor.accountId(),
+                    instrument.symbol(),
+                    aggressor.side(),
+                    take.priceTicks(),
+                    take.quantity(),
+                    tradeSequence));
+            changed.add(positionBook.apply(
+                    take.resting().accountId(),
+                    instrument.symbol(),
+                    aggressor.side().opposite(),
+                    take.priceTicks(),
+                    take.quantity(),
+                    tradeSequence));
         }
 
         if (aggressor.timeInForce() == TimeInForce.FOK && aggressor.leavesQuantity() > 0) {
@@ -154,6 +208,7 @@ public final class MatchingEngine {
                         aggressor, ExecType.EXPIRED, 0, null, null, "remainder expired", expireSequence));
             }
         }
+        publish(instrument, trades, reports, changed);
         return new MatchResult(aggressor, trades, reports);
     }
 
@@ -177,11 +232,13 @@ public final class MatchingEngine {
         orders.put(orderId, cancelled);
         long sequence = nextSequence++;
         book.noteSequence(sequence);
-        return new MatchResult(
+        MatchResult result = new MatchResult(
                 cancelled,
                 List.of(),
                 List.of(ExecutionReport.of(cancelled, ExecType.CANCELLED, 0, null, null, "cancelled", sequence))
         );
+        publish(requireInstrument(cancelled.symbol()), List.of(), result.reports(), List.of());
+        return result;
     }
 
     public Optional<Order> find(long orderId) {
@@ -189,12 +246,53 @@ public final class MatchingEngine {
     }
 
     public List<Order> orders(String symbol, boolean workingOnly) {
+        return orders(symbol, workingOnly, null);
+    }
+
+    public List<Order> orders(String symbol, boolean workingOnly, String accountId) {
         String canonical = requireInstrument(symbol).symbol();
+        String account = accountId == null || accountId.isBlank() ? null : requireAccount(accountId).id();
         return orders.values().stream()
                 .filter(order -> order.symbol().equals(canonical))
+                .filter(order -> account == null || order.accountId().equals(account))
                 .filter(order -> !workingOnly || order.isWorking())
                 .sorted(Comparator.comparingLong(Order::id))
                 .toList();
+    }
+
+    public List<Position> positions(String accountId) {
+        return positionBook.forAccount(requireAccount(accountId).id());
+    }
+
+    public Optional<Position> position(String accountId, String symbol) {
+        String account = requireAccount(accountId).id();
+        String canonical = requireInstrument(symbol).symbol();
+        return positionBook.find(account, canonical);
+    }
+
+    public List<Position> allPositions() {
+        return positionBook.all();
+    }
+
+    public List<ExecutionReport> reports(String symbol, String accountId, int limit) {
+        if (limit <= 0) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        String canonical = requireInstrument(symbol).symbol();
+        String account = accountId == null || accountId.isBlank() ? null : requireAccount(accountId).id();
+        ArrayDeque<ExecutionReport> ring = recentReports.get(canonical);
+        if (ring == null || ring.isEmpty()) {
+            return List.of();
+        }
+        ExecutionReport[] all = ring.toArray(ExecutionReport[]::new);
+        List<ExecutionReport> newest = new ArrayList<>();
+        for (int index = all.length - 1; index >= 0 && newest.size() < limit; index--) {
+            ExecutionReport report = all[index];
+            if (account == null || account.equals(report.accountId())) {
+                newest.add(report);
+            }
+        }
+        return List.copyOf(newest);
     }
 
     public DepthSnapshot depth(String symbol, int levels) {
@@ -221,11 +319,24 @@ public final class MatchingEngine {
         return book.recentTrades(limit);
     }
 
+    private String resolveAccount(String raw) {
+        String id = raw == null || raw.isBlank() ? AccountIds.DESK : AccountIds.canonical(raw);
+        if (id == null) {
+            id = AccountIds.DESK;
+        }
+        if (accountRegistry.find(id).isEmpty()) {
+            throw new MatchingException(
+                    MatchingException.Code.UNKNOWN_ACCOUNT,
+                    "unknown account " + id);
+        }
+        return id;
+    }
+
     private MatchResult storeReject(Instrument instrument, Order rejected) {
         orders.put(rejected.id(), rejected);
         rememberClient(rejected);
         book(instrument).noteSequence(rejected.sequence());
-        return new MatchResult(
+        MatchResult result = new MatchResult(
                 rejected,
                 List.of(),
                 List.of(ExecutionReport.of(
@@ -237,6 +348,44 @@ public final class MatchingEngine {
                         rejected.rejectReason().message(),
                         rejected.sequence()))
         );
+        publish(instrument, List.of(), result.reports(), List.of());
+        return result;
+    }
+
+    private void publish(
+            Instrument instrument,
+            List<Trade> trades,
+            List<ExecutionReport> reports,
+            List<Position> changed
+    ) {
+        remember(reports);
+        DepthSnapshot depth = book(instrument).depth(MARKET_DEPTH);
+        marketListener.onMarket(this, new MarketUpdate(
+                instrument.symbol(),
+                depth.sequence(),
+                depth,
+                trades,
+                reports,
+                latest(changed)
+        ));
+    }
+
+    private void remember(List<ExecutionReport> reports) {
+        for (ExecutionReport report : reports) {
+            ArrayDeque<ExecutionReport> ring = recentReports.computeIfAbsent(report.symbol(), ignored -> new ArrayDeque<>());
+            ring.addLast(report);
+            while (ring.size() > MAX_REPORTS) {
+                ring.removeFirst();
+            }
+        }
+    }
+
+    private static List<Position> latest(List<Position> changed) {
+        Map<String, Position> byKey = new LinkedHashMap<>();
+        for (Position position : changed) {
+            byKey.put(position.accountId() + '\0' + position.symbol(), position);
+        }
+        return List.copyOf(byKey.values());
     }
 
     private void rememberClient(Order order) {

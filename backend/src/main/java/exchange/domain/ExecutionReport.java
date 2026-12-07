@@ -22,7 +22,8 @@ public record ExecutionReport(
         Long tradeId,
         RejectReason rejectReason,
         String text,
-        long sequence
+        long sequence,
+        String accountId
 ) {
     public ExecutionReport {
         if (orderId <= 0 || sequence <= 0) {
@@ -42,6 +43,10 @@ public record ExecutionReport(
         }
         if (execType == ExecType.TRADE && (lastQuantity <= 0 || lastPriceTicks == null || tradeId == null)) {
             throw new IllegalArgumentException("a trade report needs a price, a quantity, and a trade id");
+        }
+        accountId = AccountIds.canonical(accountId);
+        if (accountId == null) {
+            throw new IllegalArgumentException("account id is required");
         }
     }
 
@@ -72,7 +77,8 @@ public record ExecutionReport(
                 tradeId,
                 order.rejectReason(),
                 text,
-                sequence
+                sequence,
+                order.accountId()
         );
     }
 }

@@ -37,7 +37,7 @@ public final class PositionBook {
 
         String key = key(account, canonicalSymbol);
         Position current = positions.get(key);
-        if (current != null && sequence <= current.sequence()) {
+        if (current != null && sequence < current.sequence()) {
             throw new IllegalArgumentException("position sequence moved backwards");
         }
 
