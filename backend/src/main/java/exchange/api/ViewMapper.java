@@ -1,16 +1,21 @@
 package exchange.api;
 
+import exchange.api.dto.AccountDto;
 import exchange.api.dto.DepthDto;
 import exchange.api.dto.ExecutionReportDto;
 import exchange.api.dto.InstrumentDto;
 import exchange.api.dto.OrderDto;
 import exchange.api.dto.OrdersDto;
 import exchange.api.dto.PlaceOrderResponse;
+import exchange.api.dto.PositionDto;
 import exchange.api.dto.TradeDto;
+import exchange.domain.Account;
 import exchange.domain.DepthSnapshot;
 import exchange.domain.ExecutionReport;
 import exchange.domain.Instrument;
+import exchange.domain.Mark;
 import exchange.domain.Order;
+import exchange.domain.Position;
 import exchange.domain.Price;
 import exchange.domain.Trade;
 import exchange.engine.MatchResult;
@@ -19,6 +24,10 @@ import java.util.List;
 
 /** Formats engine ticks as the instrument's decimal price strings. */
 public final class ViewMapper {
+    public AccountDto account(Account account) {
+        return new AccountDto(account.id(), account.name());
+    }
+
     public InstrumentDto instrument(Instrument instrument) {
         return new InstrumentDto(
                 instrument.symbol(),
@@ -43,7 +52,8 @@ public final class ViewMapper {
                 order.leavesQuantity(),
                 order.status(),
                 order.rejectReason(),
-                order.sequence()
+                order.sequence(),
+                order.accountId()
         );
     }
 
@@ -65,9 +75,14 @@ public final class ViewMapper {
                 report.orderId(),
                 report.clientOrderId(),
                 report.symbol(),
+                report.accountId(),
                 report.execType(),
                 report.orderStatus(),
                 report.side(),
+                report.type(),
+                report.timeInForce(),
+                money(report.orderPriceTicks(), instrument),
+                report.orderQuantity(),
                 report.lastQuantity(),
                 money(report.lastPriceTicks(), instrument),
                 report.cumulativeQuantity(),
@@ -90,6 +105,26 @@ public final class ViewMapper {
 
     public OrdersDto orders(String symbol, List<Order> orders, Instrument instrument) {
         return new OrdersDto(symbol, orders.stream().map(order -> order(order, instrument)).toList());
+    }
+
+    public PositionDto position(Position position, Instrument instrument, DepthSnapshot depth, Long lastTradeTicks) {
+        Long mark = Mark.price(depth, lastTradeTicks);
+        Long unrealized = Mark.unrealized(position, mark);
+        return new PositionDto(
+                position.accountId(),
+                position.symbol(),
+                position.netQuantity(),
+                position.exposure(),
+                position.isFlat() ? null : Price.format(position.averagePriceTicks(), instrument.priceScale()),
+                Price.format(position.openCostTicks(), instrument.priceScale()),
+                Price.formatSigned(position.realizedPnlTicks(), instrument.priceScale()),
+                unrealized == null ? null : Price.formatSigned(unrealized, instrument.priceScale()),
+                mark == null ? null : Price.format(mark, instrument.priceScale()),
+                position.buyQuantity(),
+                position.sellQuantity(),
+                position.tradeCount(),
+                position.sequence()
+        );
     }
 
     public PlaceOrderResponse place(MatchResult result, Instrument instrument) {

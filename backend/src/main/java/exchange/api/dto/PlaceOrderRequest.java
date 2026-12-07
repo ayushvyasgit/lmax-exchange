@@ -11,6 +11,7 @@ public record PlaceOrderRequest(
         TimeInForce timeInForce,
         String price,
         Long quantity,
-        String clientOrderId
+        String clientOrderId,
+        String accountId
 ) {
 }

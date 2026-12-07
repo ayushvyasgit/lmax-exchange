@@ -19,6 +19,7 @@ public record OrderDto(
         long leavesQuantity,
         OrderStatus status,
         RejectReason rejectReason,
-        long sequence
+        long sequence,
+        String accountId
 ) {
 }

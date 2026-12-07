@@ -7,6 +7,9 @@ import com.sun.net.httpserver.HttpServer;
 import exchange.api.dto.ErrorDto;
 import exchange.api.dto.OrderDto;
 import exchange.api.dto.PlaceOrderRequest;
+import exchange.api.dto.PositionDto;
+import exchange.api.dto.PositionsDto;
+import exchange.domain.Position;
 import exchange.domain.Instrument;
 import exchange.domain.NewOrder;
 import exchange.domain.OrderStatus;
@@ -27,6 +30,7 @@ import java.net.InetSocketAddress;
 import java.net.URLDecoder;
 import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -91,6 +95,23 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 }
                 writeJson(exchange, 200, gateway.execute(engine ->
                         engine.instruments().stream().map(views::instrument).toList()));
+                return;
+            }
+            if ("/api/v1/accounts".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                writeJson(exchange, 200, gateway.execute(engine ->
+                        engine.accounts().stream().map(views::account).toList()));
+                return;
+            }
+            if ("/api/v1/positions".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                positions(exchange);
                 return;
             }
             if ("/api/v1/orders".equals(path)) {
@@ -177,10 +198,30 @@ public final class ExchangeHttpServer implements AutoCloseable {
         Map<String, String> query = query(exchange);
         String symbol = required(query, "symbol");
         boolean workingOnly = Boolean.parseBoolean(query.getOrDefault("working", "false"));
+        String account = blankToNull(query.get("account"));
         writeJson(exchange, 200, gateway.execute(engine -> {
             Instrument instrument = engine.requireInstrument(symbol);
-            return views.orders(instrument.symbol(), engine.orders(symbol, workingOnly), instrument);
+            return views.orders(instrument.symbol(), engine.orders(symbol, workingOnly, account), instrument);
         }));
+    }
+
+    private void positions(HttpExchange exchange) throws IOException {
+        Map<String, String> query = query(exchange);
+        String account = required(query, "account");
+        String symbol = blankToNull(query.get("symbol"));
+        writeJson(exchange, 200, gateway.execute(engine -> {
+            String accountId = engine.requireAccount(account).id();
+            List<Position> found = symbol == null
+                    ? engine.positions(accountId)
+                    : engine.position(accountId, symbol).map(List::of).orElse(List.of());
+            return new PositionsDto(accountId, found.stream().map(position -> viewPosition(engine, position)).toList());
+        }));
+    }
+
+    private PositionDto viewPosition(MatchingEngine engine, Position position) {
+        Instrument instrument = engine.requireInstrument(position.symbol());
+        Long last = engine.trades(position.symbol(), 1).stream().findFirst().map(trade -> trade.priceTicks()).orElse(null);
+        return views.position(position, instrument, engine.depth(position.symbol(), 1), last);
     }
 
     private void getOrder(HttpExchange exchange, long id) throws IOException {
@@ -255,7 +296,8 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 timeInForce,
                 ticks,
                 request.quantity(),
-                request.clientOrderId()
+                request.clientOrderId(),
+                request.accountId()
         );
     }
 
@@ -291,6 +333,13 @@ public final class ExchangeHttpServer implements AutoCloseable {
         } catch (NumberFormatException ex) {
             throw new IllegalArgumentException("order id must be an integer");
         }
+    }
+
+    private static String blankToNull(String value) {
+        if (value == null || value.isBlank()) {
+            return null;
+        }
+        return value;
     }
 
     private static String required(Map<String, String> query, String name) {
