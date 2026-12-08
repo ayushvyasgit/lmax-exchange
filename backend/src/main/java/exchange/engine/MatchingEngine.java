@@ -29,9 +29,10 @@ import java.util.Map;
 import java.util.Optional;
 
 /**
- * Single-threaded price-time matcher. Call it from one thread only; {@link EngineGateway}
- * is the ingress that enforces that. Ids and sequences come from counters, not from the clock,
- * so two engines fed the same commands produce the same trades and the same positions.
+ * Single-threaded price-time matcher. Call it from one thread only. {@link EngineGateway}
+ * is that thread: producers publish onto the input ring and this object runs on the consumer.
+ * Ids and sequences come from counters, not from the clock, so two engines fed the same commands
+ * produce the same trades and the same positions.
  */
 public final class MatchingEngine {
     public static final int MARKET_DEPTH = 100;

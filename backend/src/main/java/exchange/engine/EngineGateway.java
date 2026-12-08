@@ -1,63 +1,150 @@
 package exchange.engine;
 
+import exchange.disruptor.BlockingWaitStrategy;
+import exchange.disruptor.MultiProducerSequencer;
+import exchange.disruptor.ProcessingSequenceBarrier;
+import exchange.disruptor.RingBuffer;
+import exchange.disruptor.Sequence;
+import exchange.domain.NewOrder;
+import exchange.ingress.IngressEvent;
+import exchange.ingress.IngressHandler;
+import exchange.ingress.IngressProcessor;
+import exchange.ingress.IngressStatus;
+import exchange.ingress.IngressTracker;
+
+import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 import java.util.function.Function;
 
 /**
- * The day-1 stand-in for the input disruptor. Every command runs on one
- * business-logic thread, in the order it was submitted. The book itself has no locks.
+ * Multi-producer input ring in front of the single-threaded matching engine.
+ * HTTP threads claim a preallocated {@link IngressEvent}, publish it, and block on that slot
+ * until the business-logic thread has written the {@link MatchResult}. The book has no locks.
+ * A command running on the processor must not call back into the gateway.
  */
 public final class EngineGateway implements AutoCloseable {
-    private final MatchingEngine engine;
-    private final ExecutorService loop;
+    public static final String WAIT_STRATEGY = "blocking";
+
+    private final RingBuffer<IngressEvent> ring;
+    private final ProcessingSequenceBarrier barrier;
+    private final IngressTracker tracker;
+    private final IngressProcessor processor;
+    private final AtomicBoolean open = new AtomicBoolean(true);
 
     public EngineGateway(MatchingEngine engine) {
-        this.engine = Objects.requireNonNull(engine, "engine");
-        this.loop = Executors.newSingleThreadExecutor(runnable -> {
-            Thread thread = new Thread(runnable, "business-logic-processor");
-            thread.setDaemon(true);
-            return thread;
-        });
+        this(engine, RingBuffer.DEFAULT_CAPACITY, List.of());
+    }
+
+    public EngineGateway(MatchingEngine engine, int capacity, List<IngressHandler> aheadOfMatch) {
+        Objects.requireNonNull(engine, "engine");
+        List<IngressHandler> ahead = List.copyOf(aheadOfMatch);
+        this.tracker = new IngressTracker();
+        BlockingWaitStrategy waitStrategy = new BlockingWaitStrategy();
+        Sequence consumerSequence = new Sequence(Sequence.INITIAL);
+        MultiProducerSequencer sequencer = new MultiProducerSequencer(
+                capacity,
+                waitStrategy,
+                tracker::noteBackpressure,
+                consumerSequence
+        );
+        this.ring = new RingBuffer<>(sequencer, consumerSequence, IngressEvent::new);
+        this.barrier = new ProcessingSequenceBarrier(sequencer, waitStrategy, sequencer.cursorSequence());
+        this.processor = new IngressProcessor(ring, barrier, consumerSequence, engine, ahead, tracker);
+        this.processor.start();
     }
 
     public static EngineGateway create() {
         return new EngineGateway(MatchingEngine.withDefaults());
     }
 
-    public <T> T execute(Function<MatchingEngine, T> action) {
-        Future<T> future = loop.submit(() -> action.apply(engine));
-        try {
-            return future.get();
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException("interrupted while waiting for the matching engine", interrupted);
-        } catch (ExecutionException failed) {
-            Throwable cause = failed.getCause();
-            if (cause instanceof RuntimeException runtime) {
-                throw runtime;
-            }
-            if (cause instanceof Error error) {
-                throw error;
-            }
-            throw new IllegalStateException(cause);
+    public MatchResult submit(NewOrder order) {
+        Objects.requireNonNull(order, "order");
+        MatchResult result = publish(event -> event.enter(order), IngressEvent::matchResult);
+        if (result == null) {
+            throw new IllegalStateException("enter command produced no result");
         }
+        return result;
+    }
+
+    public MatchResult cancel(long orderId) {
+        if (orderId <= 0) {
+            throw new IllegalArgumentException("order id must be positive");
+        }
+        MatchResult result = publish(event -> event.cancel(orderId), IngressEvent::matchResult);
+        if (result == null) {
+            throw new IllegalStateException("cancel command produced no result");
+        }
+        return result;
+    }
+
+    public <T> T execute(Function<MatchingEngine, T> action) {
+        Objects.requireNonNull(action, "action");
+        return publish(event -> event.apply(action), event -> {
+            @SuppressWarnings("unchecked")
+            T value = (T) event.value();
+            return value;
+        });
+    }
+
+    public IngressStatus status() {
+        return tracker.snapshot(ring, barrier.isRunning(), WAIT_STRATEGY);
     }
 
     @Override
     public void close() {
-        loop.shutdown();
+        if (!open.compareAndSet(true, false)) {
+            return;
+        }
+        processor.shutdown();
         try {
-            if (!loop.awaitTermination(2, TimeUnit.SECONDS)) {
-                loop.shutdownNow();
+            if (!processor.awaitTermination(2, TimeUnit.SECONDS)) {
+                processor.halt();
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
-            loop.shutdownNow();
+            processor.halt();
+        }
+    }
+
+    private <T> T publish(Consumer<IngressEvent> fill, Function<IngressEvent, T> reader) {
+        if (!open.get()) {
+            throw new IllegalStateException("gateway is closed");
+        }
+        final long sequence;
+        try {
+            sequence = ring.next();
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for ring capacity", interrupted);
+        }
+        IngressEvent event = ring.get(sequence);
+        boolean armed = false;
+        try {
+            event.prepare(sequence);
+            fill.accept(event);
+            armed = true;
+        } finally {
+            if (!armed) {
+                event.skip();
+            }
+            ring.publish(sequence);
+            tracker.notePublished();
+        }
+        try {
+            event.awaitReady(barrier::isAlerted);
+            RuntimeException failure = event.failure();
+            if (failure != null) {
+                throw failure;
+            }
+            return reader.apply(event);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for the business logic processor", interrupted);
+        } finally {
+            event.markTaken();
         }
     }
 }
