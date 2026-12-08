@@ -76,4 +76,29 @@ describe("createHttpClient", () => {
     await expect(client.accounts()).resolves.toEqual([{ id: "DESK", name: "Desk" }]);
     await expect(client.positions("TAKER")).resolves.toEqual([]);
   });
+
+  it("reads the input ring cursors", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("http://exchange.test/api/v1/ingress");
+      return jsonResponse(200, {
+        capacity: 1024,
+        claimCursor: 3,
+        publishedCursor: 3,
+        consumerSequence: 3,
+        behind: 0,
+        free: 1024,
+        entered: 2,
+        lastKind: "ENTER",
+        occupancy: "#...",
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.ingress()).resolves.toMatchObject({
+      capacity: 1024,
+      claimCursor: 3,
+      entered: 2,
+      lastKind: "ENTER",
+      occupancy: "#...",
+    });
+  });
 });

@@ -112,6 +112,51 @@ button { cursor: pointer; }
 .pulse.up { color: var(--buy); }
 .pulse.up::before { background: var(--buy); }
 
+.ingress {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) minmax(240px, 340px);
+  gap: 6px 16px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #141b16;
+}
+
+.ingress h2 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.ingress p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+.ingress-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  margin: 0;
+  font-family: var(--mono);
+}
+
+.ingress-counts strong { color: var(--text); font-weight: 600; }
+
+.ingress-cursors, .ingress-last { font-family: var(--mono); }
+
+.ingress-error { color: var(--sell); }
+
+.ring-meter {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: 1fr;
+  gap: 2px;
+  height: 14px;
+}
+
+.ring-meter span { border-radius: 2px; background: #243028; display: block; }
+.ring-meter span.claimed { background: var(--buy); }
+.ring-meter span.published { background: var(--gold); }
+
 .workspace {
   flex: 1;
   display: grid;
@@ -317,6 +362,7 @@ td.sell { color: var(--sell); }
   body { overflow: auto; }
   .pit { height: auto; min-height: 100vh; overflow: visible; }
   .rail { flex-wrap: wrap; }
+  .ingress { grid-template-columns: 1fr; }
   .workspace {
     grid-template-columns: 1fr;
     grid-template-rows: none;

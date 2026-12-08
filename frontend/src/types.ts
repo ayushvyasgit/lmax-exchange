@@ -132,3 +132,31 @@ export interface OrdersResponse {
   symbol: string;
   orders: Order[];
 }
+
+export type RingCell = "free" | "claimed" | "published";
+
+/** A sample of the input ring. Cursors are sequences; the occupancy string is one mark per slot. */
+export interface IngressStatus {
+  capacity: number;
+  claimCursor: number;
+  publishedCursor: number;
+  consumerSequence: number;
+  behind: number;
+  free: number;
+  published: number;
+  processed: number;
+  entered: number;
+  cancelled: number;
+  applied: number;
+  failed: number;
+  skipped: number;
+  backpressure: number;
+  lastKind: string;
+  lastOrderId: number;
+  lastSymbol: string;
+  lastStatus: string;
+  lastEngineSequence: number;
+  running: boolean;
+  waitStrategy: string;
+  occupancy: string;
+}

@@ -3,6 +3,7 @@ import { httpClient, type ExchangeApi } from "./api/client";
 import { browserMarket, type MarketConnect } from "./api/stream";
 import { ExecBanner } from "./components/ExecBanner";
 import { Executions } from "./components/Executions";
+import { IngressStrip } from "./components/IngressStrip";
 import { OrderBook } from "./components/OrderBook";
 import { OrderTicket, type TicketValue } from "./components/OrderTicket";
 import { Positions } from "./components/Positions";
@@ -10,6 +11,7 @@ import { TradeTape } from "./components/TradeTape";
 import { WorkingOrders } from "./components/WorkingOrders";
 import { sampleLiquidity } from "./lib/seed";
 import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side } from "./types";
+import { useIngress } from "./useIngress";
 import { useMarket } from "./useMarket";
 
 const EMPTY_TICKET: TicketValue = {
@@ -53,6 +55,7 @@ export function App({
   const [result, setResult] = useState<PlaceOrderResponse | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const instrument = instruments.find((item) => item.symbol === symbol) ?? null;
+  const ingress = useIngress(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const { book, trades, orders, positions, reports, health, reload } = useMarket(
     client,
     symbol,
@@ -189,6 +192,7 @@ export function App({
           </span>
         </div>
       </header>
+      <IngressStrip status={ingress.status} error={ingress.error} />
 
       <div className="workspace">
         <section className="panel ticket">

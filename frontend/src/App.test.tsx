@@ -83,6 +83,30 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
       reports: [],
     })),
     cancel: vi.fn(async () => ({ ...working, status: "CANCELLED" as const, leavesQuantity: 2 })),
+    ingress: vi.fn(async () => ({
+      capacity: 8,
+      claimCursor: 2,
+      publishedCursor: 2,
+      consumerSequence: 2,
+      behind: 0,
+      free: 8,
+      published: 2,
+      processed: 2,
+      entered: 1,
+      cancelled: 0,
+      applied: 1,
+      failed: 0,
+      skipped: 0,
+      backpressure: 0,
+      lastKind: "ENTER",
+      lastOrderId: 4,
+      lastSymbol: "BTC-USD",
+      lastStatus: "NEW",
+      lastEngineSequence: 3,
+      running: true,
+      waitStrategy: "blocking",
+      occupancy: "........",
+    })),
     ...overrides,
   };
 }
@@ -99,6 +123,21 @@ describe("App", () => {
     expect(screen.getByText(/#9/)).toBeInTheDocument();
     expect(screen.getByRole("status")).toHaveTextContent("Engine live");
     expect(screen.getByRole("cell", { name: "7" })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Input ring" })).toHaveTextContent(
+      "ENTER BTC-USD #4 NEW · seq 3",
+    );
+    expect(screen.getByText(/claim 2 · published 2 · consumer 2/)).toBeInTheDocument();
+  });
+
+  it("keeps the book when the ring cannot be read", async () => {
+    const api = client({
+      ingress: vi.fn(async () => {
+        throw new Error("ring offline");
+      }),
+    });
+    render(<App client={api} pollMs={0} />);
+    expect(await screen.findByRole("button", { name: /Lift 101.00/ })).toBeInTheDocument();
+    expect(await screen.findByText("ring offline")).toBeInTheDocument();
   });
 
   it("sends the ticket and cancels a working order", async () => {
