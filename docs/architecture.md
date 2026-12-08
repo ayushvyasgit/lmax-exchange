@@ -5,13 +5,17 @@ Day 1 is a working exchange slice: a deterministic matching engine, an HTTP ingr
 ## What runs today
 
 ```
-browser --REST-->  ExchangeHttpServer  -->  EngineGateway  -->  MatchingEngine
+browser --REST-->  ExchangeHttpServer  --claim-->  input ring  -->  business-logic thread  -->  MatchingEngine
 browser --WS---->  MarketSocketServer --subscribe-->  same thread
                          ^                      |
                     writer thread          MarketDataHub.onMarket
 ```
 
-`ExchangeHttpServer` uses the JDK HTTP server. Its threads only parse JSON and format responses. Every read and every command goes through `EngineGateway.execute`, which queues work on a single thread named `business-logic-processor`. The book has no locks. That thread is the stand-in for the input disruptor: same single-writer rule, a blocking handoff instead of a ring buffer.
+`ExchangeHttpServer` uses the JDK HTTP server. Its threads parse JSON and format responses. Order entry and cancel are copied into a preallocated `IngressEvent` and published on the input ring. Reads still go through `EngineGateway.execute`, which is the same ring with an `APPLY` command, so the book stays single-threaded. The consumer thread is named `business-logic-processor`. The book has no locks.
+
+The ring is multi-producer. Each HTTP thread claims the next sequence with a CAS, fills the slot, and publishes an availability flag. The consumer does not move past a gap: a later sequence that was published first stays invisible until the earlier claim is published. The publisher then spins until the slot's ready sequence matches the claim, copies the `MatchResult` (or the failure) out, and marks the slot taken. Only then does the consumer advance its gating sequence, which is what allows that physical slot to be claimed again. A full ring parks the producer until the gating sequence moves. That park is counted as backpressure on `GET /api/v1/ingress`.
+
+Stages in front of the match implement `IngressHandler`. They run on the consumer, in order, and they do not receive the engine. `MatchingHandler` is the only stage that calls it, and it runs last. A handler that throws rejects the command before the book changes. The journal will be one of those stages. It is not wired yet.
 
 `MarketSocketServer` speaks a small RFC 6455 subset on the next port (`WS_PORT` or `--ws-port`, default HTTP+1). The reader decodes masked client frames. Subscribe runs on the business-logic thread and enqueues a snapshot before any later command is published, so the client cannot miss a print between the snapshot and the next event. The listener must not call back into the engine and must not write the socket itself. A session writer drains a bounded queue; a slow consumer is closed. Marshalling still happens on the business-logic thread. An output disruptor would move that off the book later. The dev server proxies `/ws` to the socket port.
 
@@ -58,28 +62,29 @@ Sequences on the book advance for accepts, trades, cancels, and rejects. An empt
 
 The Vite app proxies `/api` and `/health` to port 8080 and `/ws` to port 8081. The screen subscribes to one symbol and one account. The snapshot replaces the book, the tape, working orders, positions, and recent reports. Later messages update them in place. A book message recomputes unrealized pnl from the open cost and the live touch, using the same mid rule as the server. Clicking an ask prepares a buy limit at that price. Clicking a bid prepares a sell. The ticket repeats the tick and lot checks before the request leaves the browser. REST is still how an order is entered or cancelled. If the app is constructed without a socket, it polls instead, which is what the screen tests do.
 
+The strip under the header polls `GET /api/v1/ingress`. That read does not enter the ring, so the meter is not counting itself. The occupancy string is one character per physical slot: `.` free, `+` claimed and not yet published, `#` published and not yet consumed. The screen folds that string into 64 buckets. A published slot wins its bucket over a claimed one. The counters are enters, cancels, reads (`APPLY` commands such as depth and the order blotter), faults, and parks. The last enter or cancel is kept separately, so a later read does not wipe it. Cursors on one poll can disagree with the counters by a command that has been claimed and not yet published.
+
 Sample liquidity is not a special admin endpoint. The UI posts ten good-till-cancel limits on `DESK` around a fixed mid (BTC 65000, ETH 3500, gold 2650) in one-dollar steps, which is a legal gold tick. The ticket defaults to `TAKER`. Client order ids include a nonce so the button can be pressed again.
 
 ## What is deliberately absent
 
-- No disruptor yet. The gateway's executor is the seam. `MatchingEngine` must stay free of threads, sockets, and clocks so a ring-buffer handler can call it directly.
-- No journal and no snapshot. Restarting the process forgets the book. The brand line says the book is in memory.
+- The input ring is in place. `MatchingEngine` is still free of threads, sockets, and clocks. The consumer is the only caller.
+- No journal and no snapshot. Restarting the process forgets the book. The brand line says the book is in memory. The handler list in front of the match is the seam the journal will use.
 - No self-trade prevention. An account can trade with itself, and the position nets.
 - The market socket is a direct publisher, not an output disruptor. It does not yet carry a depth delta, only a trimmed snapshot of the book.
 - No authentication. Do not expose this process beyond a local demo.
 - JMH is wired, but there is no published latency report. `./gradlew jmh` is not part of CI.
 
-## Next: input disruptor and journal
+## Next: journaling stage
 
-Replace `EngineGateway`'s executor without changing match results.
+The ring is the ingress. The next stage writes the command before the book changes.
 
-1. Define a mutable `IngressEvent` held in a preallocated ring: command kind (enter or cancel), the `NewOrder` fields, and slots the handler fills in with the `MatchResult` so the publisher can block on that slot instead of allocating a future per order.
-2. The single consumer is the business logic processor. It calls `MatchingEngine.submit` or `cancel` and writes the result into the event. Handlers behind it must not call the engine.
-3. Put a journaling handler in front of the match, on the same thread, so the bytes hit the log before the book mutates. Replay is: empty engine, read records in order, `submit` / `cancel`, assert the new trade ids equal the logged ones. That is the same property the in-memory determinism test already checks.
-4. A snapshot is a sequence number plus the working orders required to rebuild the book. Recovery loads the snapshot, then replays the journal after that sequence. Do this only after the journal format is stable.
-5. An output ring should take over the market socket's marshalling. The socket and the screen already exist. Move JSON encoding off the business-logic thread without changing the message types, and keep REST for the ticket and cancel.
+1. An `IngressHandler` in front of `MatchingHandler` appends the enter or cancel to an append-only log on the business-logic thread. The bytes hit the log before `MatchingEngine` runs. A thrown handler still leaves the book unchanged, which is the property `aStageInFrontOfTheMatchCanRejectBeforeTheBookChanges` locks in.
+2. Replay is: empty engine, read records in order, `submit` / `cancel`, assert the new trade ids equal the logged ones. That is the same property the in-memory determinism test already checks.
+3. A snapshot is a sequence number plus the working orders required to rebuild the book. Recovery loads the snapshot, then replays the journal after that sequence. Do this only after the journal format is stable.
+4. An output ring should take over the market socket's marshalling. The socket and the screen already exist. Move JSON encoding off the business-logic thread without changing the message types, and keep REST for the ticket and cancel.
 
-The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`) describe the property the disruptor has to keep: many producers, one writer, a consistent book.
+The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`, `aFullRingParksProducersUntilTheConsumerMoves`) describe the property the ring keeps: many producers, one writer, a consistent book, and no claim past a full ring.
 
 ## Run
 

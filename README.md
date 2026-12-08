@@ -16,7 +16,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 
 ### Ingress and egress
 
-- [ ] Input disruptor ring buffer receiving orders
+- [x] Input disruptor ring buffer receiving orders
 - [ ] Journaling stage
 - [ ] Replication stage
 - [ ] Unmarshalling stage
@@ -50,7 +50,7 @@ backend/    Java 21, Gradle, JUnit 5. The matching engine and HTTP API.
 frontend/   TypeScript, React, Vite. The trading screen.
 ```
 
-Orders are serialized onto one business-logic thread. That thread is the stand-in for the input disruptor: callers block on a single-thread executor, and the book itself has no locks.
+Orders are claimed on a multi-producer input ring and applied by one business-logic thread. The caller blocks on the ring slot until that thread has written the match result. The book itself has no locks.
 
 ## Run
 
@@ -76,6 +76,7 @@ Continuous integration runs both test suites, and the frontend production build,
 | GET | `/api/v1/books/{symbol}?depth=15` | Aggregated depth, best price first |
 | GET | `/api/v1/trades?symbol=BTC-USD&limit=50` | Prints, newest first |
 | GET | `/api/v1/accounts` | Desk and taker accounts |
+| GET | `/api/v1/ingress` | Input-ring cursors, counters, and per-slot occupancy |
 | GET | `/api/v1/positions?account=TAKER` | Net positions, open cost, mark, and pnl |
 | GET | `/ws/v1/market` | WebSocket market-data feed on the websocket port |
 
@@ -83,7 +84,7 @@ Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force value
 
 Two accounts exist: `DESK` and `TAKER`. Sample liquidity rests on `DESK`. The ticket defaults to `TAKER`, so a take shows a long on one account and a short on the other. A fill on a single account nets, including a self-trade, and the aggressor leg is applied first. Realized and unrealized pnl are integer tick-times-lot amounts, formatted with the instrument scale. The mark is the truncated mid when both sides are present, otherwise the only side, otherwise the last trade.
 
-The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. The screen is a view of the current process; nothing is durable until the journal exists. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
+The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. A strip under the header polls `GET /api/v1/ingress` and draws the input ring: claim cursor, published cursor, consumer sequence, and a meter of free, claimed, and published slots. The screen is a view of the current process; nothing is durable until the journal exists. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
 
 `./gradlew jmh` runs a one-level take (`exchange.perf.MatchingBenchmark`). CI does not run it, and this repo does not publish a latency number yet. See `docs/architecture.md` for the threading model and the disruptor seam.
 
@@ -107,4 +108,4 @@ Prices are integer ticks so the match never uses floating point. A BTC price of 
 
 The book is price-time priority. A better price stands in front of a worse one, and at the same price the earlier order is filled first. A trade prints at the resting order's price. Good-till-cancel limits rest. IOC and market orders take what is available and expire the rest, or reject when nothing crosses. A fill-or-kill order fills entirely or not at all, and a rejected one does not print.
 
-Commands enter through one business-logic thread. That thread is the stand-in for the input disruptor. The book has no locks, and it does not read the clock.
+Commands are published onto the input ring. One business-logic thread applies them in claim order. The book has no locks, and it does not read the clock.

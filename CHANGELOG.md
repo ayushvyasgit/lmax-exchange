@@ -8,6 +8,7 @@ The format is based on Keep a Changelog. The project will use semantic versionin
 
 ### Added
 
+- Input disruptor. Producers claim a preallocated slot on a multi-producer ring; the business-logic thread applies enters and cancels and writes the match result back into that slot. `GET /api/v1/ingress` reports the claim cursor, the published cursor, the consumer sequence, and one occupancy mark per slot. The trading screen draws that ring under the header.
 - Account positions. Fills update a net quantity, an open cost, and realized pnl in integer ticks. `GET /api/v1/accounts` and `GET /api/v1/positions` expose the desk and taker accounts, and order entry accepts `accountId`.
 - Market-data WebSocket on `/ws/v1/market`. A subscriber receives a snapshot, then book, trade, execution, and position messages. Subscribe and publish run on the business-logic thread.
 - Trading screen driven by that socket: live book, live tape, working orders, positions with a live mark, and an execution report stream. Sample liquidity rests on `DESK`; the ticket defaults to `TAKER`.
