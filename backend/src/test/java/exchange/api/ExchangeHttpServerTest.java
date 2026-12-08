@@ -192,6 +192,32 @@ class ExchangeHttpServerTest {
     }
 
     @Test
+    void ingressDescribesTheRingAfterAnOrderIsClaimed() throws Exception {
+        HttpResult placed = post("/api/v1/orders", order("BUY", "LIMIT", "100.00", 1, "ring"));
+        assertEquals(201, placed.status());
+        long orderId = placed.body().get("order").get("id").asLong();
+        long engineSequence = placed.body().get("order").get("sequence").asLong();
+
+        HttpResult ingress = get("/api/v1/ingress");
+        assertEquals(200, ingress.status());
+        assertEquals("*", ingress.accessControl());
+        assertEquals(1024, ingress.body().get("capacity").asInt());
+        assertEquals(1024, ingress.body().get("occupancy").asText().length());
+        assertEquals("blocking", ingress.body().get("waitStrategy").asText());
+        assertTrue(ingress.body().get("running").asBoolean());
+        assertTrue(ingress.body().get("entered").asLong() >= 1);
+        assertEquals("ENTER", ingress.body().get("lastKind").asText());
+        assertEquals("BTC-USD", ingress.body().get("lastSymbol").asText());
+        assertEquals("NEW", ingress.body().get("lastStatus").asText());
+        assertEquals(orderId, ingress.body().get("lastOrderId").asLong());
+        assertEquals(engineSequence, ingress.body().get("lastEngineSequence").asLong());
+        assertEquals(ingress.body().get("published").asLong(), ingress.body().get("processed").asLong());
+        assertEquals(ingress.body().get("capacity").asLong(),
+                ingress.body().get("free").asLong() + ingress.body().get("behind").asLong());
+        assertEquals(405, post("/api/v1/ingress", "{}").status());
+    }
+
+    @Test
     void concurrentPostsCannotTearTheLevelQuantity() throws Exception {
         int count = 10;
         ExecutorService pool = Executors.newFixedThreadPool(count);

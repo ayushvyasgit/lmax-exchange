@@ -34,8 +34,9 @@ import java.util.List;
 import java.util.Map;
 
 /**
- * REST ingress for the matching engine. The JDK server is multi-threaded;
- * every command is handed to {@link EngineGateway} so the book stays single-threaded.
+ * REST ingress for the matching engine. The JDK server is multi-threaded.
+ * Order entry and cancel are claimed on the input ring. Reads still run on that same consumer,
+ * so the book stays single-threaded.
  */
 public final class ExchangeHttpServer implements AutoCloseable {
     public static final int MAX_BODY_BYTES = 65_536;
@@ -108,6 +109,14 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 }
                 writeJson(exchange, 200, gateway.execute(engine ->
                         engine.instruments().stream().map(views::instrument).toList()));
+                return;
+            }
+            if ("/api/v1/ingress".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                ingress(exchange);
                 return;
             }
             if ("/api/v1/accounts".equals(path)) {
@@ -197,14 +206,19 @@ public final class ExchangeHttpServer implements AutoCloseable {
         if (request == null) {
             throw new IllegalArgumentException("request body is required");
         }
-        PlaceOrderResponseBody response = gateway.execute(engine -> {
-            NewOrder command = toCommand(engine, request);
-            MatchResult result = engine.submit(command);
-            Instrument instrument = engine.requireInstrument(result.order().symbol());
-            return new PlaceOrderResponseBody(views.place(result, instrument), result.order().status());
-        });
-        int status = response.status == OrderStatus.REJECTED ? 422 : 201;
-        writeJson(exchange, status, response.body);
+        Prepared prepared = gateway.execute(engine -> prepare(engine, request));
+        MatchResult result = gateway.submit(prepared.command());
+        int status = result.order().status() == OrderStatus.REJECTED ? 422 : 201;
+        writeJson(exchange, status, views.place(result, prepared.instrument()));
+    }
+
+    private void ingress(HttpExchange exchange) throws IOException {
+        writeJson(exchange, 200, gateway.status());
+    }
+
+    private Prepared prepare(MatchingEngine engine, PlaceOrderRequest request) {
+        NewOrder command = toCommand(engine, request);
+        return new Prepared(command, engine.requireInstrument(command.symbol()));
     }
 
     private void listOrders(HttpExchange exchange) throws IOException {
@@ -249,10 +263,9 @@ public final class ExchangeHttpServer implements AutoCloseable {
     }
 
     private void cancel(HttpExchange exchange, long id) throws IOException {
-        OrderDto dto = gateway.execute(engine -> {
-            MatchResult result = engine.cancel(id);
-            return views.order(result.order(), engine.requireInstrument(result.order().symbol()));
-        });
+        MatchResult result = gateway.cancel(id);
+        OrderDto dto = gateway.execute(engine ->
+                views.order(result.order(), engine.requireInstrument(result.order().symbol())));
         writeJson(exchange, 200, dto);
     }
 
@@ -435,7 +448,7 @@ public final class ExchangeHttpServer implements AutoCloseable {
         }
     }
 
-    /** Keeps the HTTP status decision next to the mapped body without a second engine call. */
-    private record PlaceOrderResponseBody(exchange.api.dto.PlaceOrderResponse body, OrderStatus status) {
+    /** The parsed command and the instrument used to format its prices. Both are immutable. */
+    private record Prepared(NewOrder command, Instrument instrument) {
     }
 }
