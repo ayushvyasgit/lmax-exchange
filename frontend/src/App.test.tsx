@@ -107,6 +107,52 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
       waitStrategy: "blocking",
       occupancy: "........",
     })),
+    journal: vi.fn(async () => ({
+      capacity: 4096,
+      appended: 1,
+      retained: 1,
+      dropped: 0,
+      pending: 0,
+      chain: "abc12345",
+      entries: [
+        {
+          index: 1,
+          ringSequence: 0,
+          kind: "ENTER" as const,
+          symbol: "BTC-USD",
+          side: "BUY" as const,
+          type: "LIMIT" as const,
+          timeInForce: "GTC" as const,
+          price: "99.00",
+          quantity: 2,
+          clientOrderId: "desk",
+          accountId: "DESK",
+          cancelOrderId: null,
+          sealed: true,
+          applied: true,
+          orderId: 7,
+          status: "NEW",
+          engineSequence: 2,
+          tradeIds: [],
+          rejectReason: null,
+          fault: null,
+          faultMessage: null,
+          line: "ENTER 7:BTC-USD BUY LIMIT GTC 9900 2 4:desk 4:DESK",
+          checksum: "abc12345",
+        },
+      ],
+    })),
+    replay: vi.fn(async () => ({
+      appended: 1,
+      retained: 1,
+      dropped: 0,
+      pending: 0,
+      chainValid: true,
+      complete: true,
+      compared: 1,
+      matched: 1,
+      mismatches: [],
+    })),
     ...overrides,
   };
 }
@@ -127,6 +173,9 @@ describe("App", () => {
       "ENTER BTC-USD #4 NEW · seq 3",
     );
     expect(screen.getByText(/claim 2 · published 2 · consumer 2/)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Journal" })).toHaveTextContent(
+      "ENTER BUY 2 @ 99.00 BTC-USD DESK (desk)",
+    );
   });
 
   it("keeps the book when the ring cannot be read", async () => {
@@ -156,6 +205,10 @@ describe("App", () => {
 
     await user.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(api.cancel).toHaveBeenCalledWith(7));
+
+    await user.click(screen.getByRole("button", { name: "Replay journal" }));
+    await waitFor(() => expect(api.replay).toHaveBeenCalled());
+    expect(await screen.findByText("1 of 1 record agrees.")).toBeInTheDocument();
   });
 
   it("loads another symbol and seeds a ladder", async () => {

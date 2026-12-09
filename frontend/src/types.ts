@@ -160,3 +160,59 @@ export interface IngressStatus {
   waitStrategy: string;
   occupancy: string;
 }
+
+export interface JournalEntry {
+  index: number;
+  ringSequence: number;
+  kind: "ENTER" | "CANCEL";
+  symbol: string | null;
+  side: Side | null;
+  type: OrderType | null;
+  timeInForce: TimeInForce | null;
+  price: string | null;
+  quantity: number | null;
+  clientOrderId: string | null;
+  accountId: string | null;
+  cancelOrderId: number | null;
+  sealed: boolean;
+  applied: boolean;
+  orderId: number | null;
+  status: string | null;
+  engineSequence: number | null;
+  tradeIds: number[];
+  rejectReason: RejectReason | null;
+  fault: string | null;
+  faultMessage: string | null;
+  line: string;
+  checksum: string;
+}
+
+/** The retained journal window. Entries are newest first. */
+export interface JournalSnapshot {
+  capacity: number;
+  appended: number;
+  retained: number;
+  dropped: number;
+  pending: number;
+  chain: string;
+  entries: JournalEntry[];
+}
+
+export interface ReplayMismatch {
+  index: number;
+  field: string;
+  expected: string;
+  actual: string;
+}
+
+export interface ReplayReport {
+  appended: number;
+  retained: number;
+  dropped: number;
+  pending: number;
+  chainValid: boolean;
+  complete: boolean;
+  compared: number;
+  matched: number;
+  mismatches: ReplayMismatch[];
+}

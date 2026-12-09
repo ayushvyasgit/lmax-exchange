@@ -99,6 +99,16 @@ function api(): ExchangeApi {
       waitStrategy: "blocking",
       occupancy: "........",
     })),
+    journal: vi.fn(async () => ({
+      capacity: 4096,
+      appended: 0,
+      retained: 0,
+      dropped: 0,
+      pending: 0,
+      chain: "00000000",
+      entries: [],
+    })),
+    replay: vi.fn(),
   };
 }
 

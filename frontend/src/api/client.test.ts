@@ -101,4 +101,40 @@ describe("createHttpClient", () => {
       occupancy: "#...",
     });
   });
+
+  it("reads the journal tail and asks for a replay", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith("/journal/replay")) {
+        return jsonResponse(200, {
+          appended: 1,
+          retained: 1,
+          dropped: 0,
+          pending: 0,
+          chainValid: true,
+          complete: true,
+          compared: 1,
+          matched: 1,
+          mismatches: [],
+        });
+      }
+      expect(url).toBe("http://exchange.test/api/v1/journal?limit=8");
+      return jsonResponse(200, {
+        capacity: 4096,
+        appended: 1,
+        retained: 1,
+        dropped: 0,
+        pending: 0,
+        chain: "abc12345",
+        entries: [{ index: 1, kind: "CANCEL", checksum: "abc12345" }],
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.journal(8)).resolves.toMatchObject({
+      appended: 1,
+      chain: "abc12345",
+      entries: [{ kind: "CANCEL" }],
+    });
+    await expect(client.replay()).resolves.toMatchObject({ matched: 1, chainValid: true });
+  });
 });

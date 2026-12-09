@@ -6,8 +6,10 @@ import type {
   OrdersResponse,
   PlaceOrderRequest,
   IngressStatus,
+  JournalSnapshot,
   PlaceOrderResponse,
   Position,
+  ReplayReport,
   Trade,
 } from "../types";
 
@@ -39,6 +41,8 @@ export interface ExchangeApi {
   place(order: PlaceOrderRequest): Promise<PlaceOrderResponse>;
   cancel(id: number): Promise<Order>;
   ingress(): Promise<IngressStatus>;
+  journal(limit?: number): Promise<JournalSnapshot>;
+  replay(): Promise<ReplayReport>;
 }
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -102,6 +106,8 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
       request("/api/v1/orders", { method: "POST", body: JSON.stringify(order) }, [201, 422]),
     cancel: (id) => request(`/api/v1/orders/${id}`, { method: "DELETE" }, [200]),
     ingress: () => request("/api/v1/ingress", undefined, [200]),
+    journal: (limit = 16) => request(`/api/v1/journal?limit=${limit}`, undefined, [200]),
+    replay: () => request("/api/v1/journal/replay", undefined, [200]),
   };
 }
 

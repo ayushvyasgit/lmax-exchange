@@ -145,6 +145,50 @@ button { cursor: pointer; }
 
 .ingress-error { color: var(--sell); }
 
+.journal {
+  display: grid;
+  grid-template-columns: minmax(160px, 220px) minmax(0, 1fr) minmax(190px, 260px);
+  gap: 6px 16px;
+  align-items: center;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #121814;
+}
+
+.journal h2 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.journal p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+.journal-table {
+  max-height: 108px;
+  overflow: auto;
+  min-width: 0;
+}
+
+.journal table { font-size: 12px; }
+
+.journal th, .journal td { padding: 4px 8px; }
+
+.journal tr.here td { background: rgba(224, 177, 90, 0.08); }
+
+.journal-empty { margin: 0; color: var(--muted); font-size: 12px; }
+
+.journal-replay button {
+  border: 1px solid var(--line);
+  background: #121814;
+  border-radius: 10px;
+  padding: 6px 10px;
+}
+
+.journal-replay button:disabled { opacity: 0.6; cursor: progress; }
+
+.journal-bad { color: var(--sell); }
+
 .ring-meter {
   display: grid;
   grid-auto-flow: column;
@@ -362,7 +406,7 @@ td.sell { color: var(--sell); }
   body { overflow: auto; }
   .pit { height: auto; min-height: 100vh; overflow: visible; }
   .rail { flex-wrap: wrap; }
-  .ingress { grid-template-columns: 1fr; }
+  .ingress, .journal { grid-template-columns: 1fr; }
   .workspace {
     grid-template-columns: 1fr;
     grid-template-rows: none;

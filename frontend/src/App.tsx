@@ -4,6 +4,7 @@ import { browserMarket, type MarketConnect } from "./api/stream";
 import { ExecBanner } from "./components/ExecBanner";
 import { Executions } from "./components/Executions";
 import { IngressStrip } from "./components/IngressStrip";
+import { JournalStrip } from "./components/JournalStrip";
 import { OrderBook } from "./components/OrderBook";
 import { OrderTicket, type TicketValue } from "./components/OrderTicket";
 import { Positions } from "./components/Positions";
@@ -12,6 +13,7 @@ import { WorkingOrders } from "./components/WorkingOrders";
 import { sampleLiquidity } from "./lib/seed";
 import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side } from "./types";
 import { useIngress } from "./useIngress";
+import { useJournal } from "./useJournal";
 import { useMarket } from "./useMarket";
 
 const EMPTY_TICKET: TicketValue = {
@@ -56,6 +58,7 @@ export function App({
   const [formError, setFormError] = useState<string | null>(null);
   const instrument = instruments.find((item) => item.symbol === symbol) ?? null;
   const ingress = useIngress(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
+  const journal = useJournal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const { book, trades, orders, positions, reports, health, reload } = useMarket(
     client,
     symbol,
@@ -168,7 +171,7 @@ export function App({
           <h1>
             LMAX <span>Exchange</span>
           </h1>
-          <p>In-memory price-time book</p>
+          <p>Journaled price-time book</p>
         </div>
         <nav className="symbols" aria-label="Symbols">
           {instruments.map((item) => (
@@ -193,6 +196,15 @@ export function App({
         </div>
       </header>
       <IngressStrip status={ingress.status} error={ingress.error} />
+      <JournalStrip
+        snapshot={journal.snapshot}
+        error={journal.error}
+        replay={journal.replay}
+        replayError={journal.replayError}
+        replaying={journal.replaying}
+        symbol={symbol}
+        onReplay={() => void journal.replayNow()}
+      />
 
       <div className="workspace">
         <section className="panel ticket">
