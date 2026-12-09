@@ -2,7 +2,7 @@
 
 A small LMAX-style trading system: a single-threaded in-memory matching engine, a REST order-entry API, a market-data WebSocket, and a web trading screen. The engine is deterministic. The same orders, replayed in the same order, produce the same trades, ids, and positions. Clocks never enter the match.
 
-This is a learning system. It has no authentication, and the book lives in memory until the journal lands.
+This is a learning system. It has no authentication. The book and the journal live in memory; a restart forgets both.
 
 ## Roadmap
 
@@ -17,7 +17,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 ### Ingress and egress
 
 - [x] Input disruptor ring buffer receiving orders
-- [ ] Journaling stage
+- [x] Journaling stage
 - [ ] Replication stage
 - [ ] Unmarshalling stage
 - [ ] Output disruptor
@@ -36,6 +36,7 @@ This is a learning system. It has no authentication, and the book lives in memor
 - [x] Live trade tape
 - [x] My orders and positions
 - [x] Execution report stream
+- [x] Journal tail and replay check
 
 ### Performance
 
@@ -77,6 +78,8 @@ Continuous integration runs both test suites, and the frontend production build,
 | GET | `/api/v1/trades?symbol=BTC-USD&limit=50` | Prints, newest first |
 | GET | `/api/v1/accounts` | Desk and taker accounts |
 | GET | `/api/v1/ingress` | Input-ring cursors, counters, and per-slot occupancy |
+| GET | `/api/v1/journal?limit=40&symbol=BTC-USD` | Newest journal records. This read does not enter the ring |
+| GET | `/api/v1/journal/replay` | Replay the sealed log into a fresh engine |
 | GET | `/api/v1/positions?account=TAKER` | Net positions, open cost, mark, and pnl |
 | GET | `/ws/v1/market` | WebSocket market-data feed on the websocket port |
 
@@ -84,7 +87,7 @@ Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force value
 
 Two accounts exist: `DESK` and `TAKER`. Sample liquidity rests on `DESK`. The ticket defaults to `TAKER`, so a take shows a long on one account and a short on the other. A fill on a single account nets, including a self-trade, and the aggressor leg is applied first. Realized and unrealized pnl are integer tick-times-lot amounts, formatted with the instrument scale. The mark is the truncated mid when both sides are present, otherwise the only side, otherwise the last trade.
 
-The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. A strip under the header polls `GET /api/v1/ingress` and draws the input ring: claim cursor, published cursor, consumer sequence, and a meter of free, claimed, and published slots. The screen is a view of the current process; nothing is durable until the journal exists. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
+The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. A strip under the header polls `GET /api/v1/ingress` and draws the input ring: claim cursor, published cursor, consumer sequence, and a meter of free, claimed, and published slots. A second strip polls `GET /api/v1/journal` and lists the newest commands. Replay asks `GET /api/v1/journal/replay` to check that a fresh engine still produces the sealed order ids, trade ids, rejects, and faults. The journal is the memory of this process. It is not a file, and a restart forgets it. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
 
 `./gradlew jmh` runs a one-level take (`exchange.perf.MatchingBenchmark`). CI does not run it, and this repo does not publish a latency number yet. See `docs/architecture.md` for the threading model and the disruptor seam.
 
@@ -108,4 +111,4 @@ Prices are integer ticks so the match never uses floating point. A BTC price of 
 
 The book is price-time priority. A better price stands in front of a worse one, and at the same price the earlier order is filled first. A trade prints at the resting order's price. Good-till-cancel limits rest. IOC and market orders take what is available and expire the rest, or reject when nothing crosses. A fill-or-kill order fills entirely or not at all, and a rejected one does not print.
 
-Commands are published onto the input ring. One business-logic thread applies them in claim order. The book has no locks, and it does not read the clock.
+Commands are published onto the input ring. One business-logic thread appends each enter and cancel to the journal, then applies them in claim order. The book has no locks, and it does not read the clock. The journal line is fixed before the book changes. A CRC-32 links each line to the one before it. The retained window holds 4096 records. A dropped prefix is checksummed and is not replayed.

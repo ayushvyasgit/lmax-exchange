@@ -8,6 +8,7 @@ The format is based on Keep a Changelog. The project will use semantic versionin
 
 ### Added
 
+- Journal. Each enter and cancel is written as a canonical line before the book changes, then sealed with the order id, the trade ids, the reject, or the fault. A CRC-32 links each line to the previous one. `GET /api/v1/journal` returns the retained window without entering the ring. `GET /api/v1/journal/replay` applies that window to a fresh engine and reports any mismatch. The trading screen lists the tail and shows the replay verdict. The log is still the memory of this process: a restart forgets it, and a dropped prefix is not replayed.
 - Input disruptor. Producers claim a preallocated slot on a multi-producer ring; the business-logic thread applies enters and cancels and writes the match result back into that slot. `GET /api/v1/ingress` reports the claim cursor, the published cursor, the consumer sequence, and one occupancy mark per slot. The trading screen draws that ring under the header.
 - Account positions. Fills update a net quantity, an open cost, and realized pnl in integer ticks. `GET /api/v1/accounts` and `GET /api/v1/positions` expose the desk and taker accounts, and order entry accepts `accountId`.
 - Market-data WebSocket on `/ws/v1/market`. A subscriber receives a snapshot, then book, trade, execution, and position messages. Subscribe and publish run on the business-logic thread.
