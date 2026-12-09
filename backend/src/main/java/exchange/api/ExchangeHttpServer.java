@@ -119,6 +119,22 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 ingress(exchange);
                 return;
             }
+            if ("/api/v1/journal/replay".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                writeJson(exchange, 200, views.replay(gateway.replayJournal()));
+                return;
+            }
+            if ("/api/v1/journal".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                journal(exchange);
+                return;
+            }
             if ("/api/v1/accounts".equals(path)) {
                 if (!"GET".equals(method)) {
                     methodNotAllowed(exchange);
@@ -214,6 +230,13 @@ public final class ExchangeHttpServer implements AutoCloseable {
 
     private void ingress(HttpExchange exchange) throws IOException {
         writeJson(exchange, 200, gateway.status());
+    }
+
+    private void journal(HttpExchange exchange) throws IOException {
+        Map<String, String> query = query(exchange);
+        int limit = intParam(query, "limit", 40, 1, 200);
+        String symbol = blankToNull(query.get("symbol"));
+        writeJson(exchange, 200, views.journal(gateway.journalSnapshot(), gateway.instruments(), limit, symbol));
     }
 
     private Prepared prepare(MatchingEngine engine, PlaceOrderRequest request) {

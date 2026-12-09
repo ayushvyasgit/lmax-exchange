@@ -4,22 +4,35 @@ import exchange.api.dto.AccountDto;
 import exchange.api.dto.DepthDto;
 import exchange.api.dto.ExecutionReportDto;
 import exchange.api.dto.InstrumentDto;
+import exchange.api.dto.JournalDto;
+import exchange.api.dto.JournalEntryDto;
 import exchange.api.dto.OrderDto;
 import exchange.api.dto.OrdersDto;
 import exchange.api.dto.PlaceOrderResponse;
 import exchange.api.dto.PositionDto;
+import exchange.api.dto.ReplayDto;
+import exchange.api.dto.ReplayMismatchDto;
 import exchange.api.dto.TradeDto;
 import exchange.domain.Account;
 import exchange.domain.DepthSnapshot;
 import exchange.domain.ExecutionReport;
 import exchange.domain.Instrument;
 import exchange.domain.Mark;
+import exchange.domain.NewOrder;
 import exchange.domain.Order;
 import exchange.domain.Position;
 import exchange.domain.Price;
 import exchange.domain.Trade;
 import exchange.engine.MatchResult;
+import exchange.journal.Journal;
+import exchange.journal.JournalChain;
+import exchange.journal.JournalKind;
+import exchange.journal.JournalOutcome;
+import exchange.journal.JournalRecord;
+import exchange.journal.ReplayMismatch;
+import exchange.journal.ReplayReport;
 
+import java.util.ArrayList;
 import java.util.List;
 
 /** Formats engine ticks as the instrument's decimal price strings. */
@@ -127,6 +140,56 @@ public final class ViewMapper {
         );
     }
 
+    public JournalDto journal(Journal.Snapshot snapshot, List<Instrument> instruments, int limit, String symbol) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        List<JournalEntryDto> entries = new ArrayList<>();
+        List<JournalRecord> all = snapshot.entries();
+        for (int i = all.size() - 1; i >= 0 && entries.size() < limit; i--) {
+            JournalEntryDto dto = entry(all.get(i), instruments);
+            if (symbol != null && (dto.symbol() == null || !dto.symbol().equalsIgnoreCase(symbol))) {
+                continue;
+            }
+            entries.add(dto);
+        }
+        return new JournalDto(
+                snapshot.capacity(),
+                snapshot.appended(),
+                snapshot.retained(),
+                snapshot.dropped(),
+                snapshot.pending(),
+                JournalChain.hex(snapshot.chain()),
+                List.copyOf(entries)
+        );
+    }
+
+    public ReplayDto replay(ReplayReport report) {
+        List<ReplayMismatchDto> mismatches = new ArrayList<>();
+        for (ReplayMismatch mismatch : report.mismatches()) {
+            if (mismatches.size() == 32) {
+                break;
+            }
+            mismatches.add(new ReplayMismatchDto(
+                    mismatch.index(),
+                    mismatch.field(),
+                    mismatch.expected(),
+                    mismatch.actual()
+            ));
+        }
+        return new ReplayDto(
+                report.appended(),
+                report.retained(),
+                report.dropped(),
+                report.pending(),
+                report.chainValid(),
+                report.complete(),
+                report.compared(),
+                report.matched(),
+                List.copyOf(mismatches)
+        );
+    }
+
     public PlaceOrderResponse place(MatchResult result, Instrument instrument) {
         return new PlaceOrderResponse(
                 order(result.order(), instrument),
@@ -141,6 +204,56 @@ public final class ViewMapper {
                 level.quantity(),
                 level.orderCount()
         );
+    }
+
+    private JournalEntryDto entry(JournalRecord record, List<Instrument> instruments) {
+        NewOrder order = record.order();
+        JournalOutcome outcome = record.outcome();
+        String symbol = outcome != null && outcome.symbol() != null
+                ? outcome.symbol()
+                : order == null ? null : order.symbol();
+        boolean applied = outcome != null && outcome.applied();
+        Long orderId = applied ? Long.valueOf(outcome.orderId()) : null;
+        Long engineSequence = applied ? Long.valueOf(outcome.engineSequence()) : null;
+        return new JournalEntryDto(
+                record.index(),
+                record.ringSequence(),
+                record.kind().name(),
+                symbol,
+                order == null ? null : order.side(),
+                order == null ? null : order.type(),
+                order == null ? null : order.timeInForce(),
+                order == null ? null : journalPrice(order.priceTicks(), symbol, instruments),
+                order == null ? null : order.quantity(),
+                order == null ? null : order.clientOrderId(),
+                order == null ? null : order.accountId(),
+                record.kind() == JournalKind.CANCEL ? record.cancelOrderId() : null,
+                outcome != null,
+                applied,
+                orderId,
+                applied ? outcome.status() : null,
+                engineSequence,
+                outcome == null ? List.of() : outcome.tradeIds(),
+                applied ? outcome.rejectReason() : null,
+                outcome == null ? null : outcome.fault(),
+                outcome == null ? null : outcome.faultMessage(),
+                record.line(),
+                JournalChain.hex(record.chain())
+        );
+    }
+
+    private static String journalPrice(Long ticks, String symbol, List<Instrument> instruments) {
+        if (ticks == null) {
+            return null;
+        }
+        if (symbol != null) {
+            for (Instrument instrument : instruments) {
+                if (instrument.symbol().equalsIgnoreCase(symbol)) {
+                    return Price.format(ticks, instrument.priceScale());
+                }
+            }
+        }
+        return Long.toString(ticks);
     }
 
     private static String money(Long ticks, Instrument instrument) {
