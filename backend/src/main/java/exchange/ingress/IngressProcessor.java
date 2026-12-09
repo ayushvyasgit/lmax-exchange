@@ -13,8 +13,9 @@ import java.util.concurrent.locks.LockSupport;
 
 /**
  * The single consumer of the input ring. It runs every stage, then the matching handler,
- * then waits until the publisher has copied the result out of the slot before advancing
- * the gating sequence. That wait is what keeps a reused slot from being overwritten early.
+ * then the observers, then waits until the publisher has copied the result out of the slot
+ * before advancing the gating sequence. That wait is what keeps a reused slot from being
+ * overwritten early. Observers see the outcome and must not call back into the gateway.
  */
 public final class IngressProcessor implements Runnable {
     private final RingBuffer<IngressEvent> ring;
@@ -22,6 +23,7 @@ public final class IngressProcessor implements Runnable {
     private final Sequence consumerSequence;
     private final MatchingEngine engine;
     private final List<IngressHandler> ahead;
+    private final List<IngressObserver> after;
     private final MatchingHandler matching = new MatchingHandler();
     private final IngressTracker tracker;
     private final Thread thread;
@@ -32,6 +34,7 @@ public final class IngressProcessor implements Runnable {
             Sequence consumerSequence,
             MatchingEngine engine,
             List<IngressHandler> ahead,
+            List<IngressObserver> after,
             IngressTracker tracker
     ) {
         this.ring = Objects.requireNonNull(ring, "ring");
@@ -39,6 +42,7 @@ public final class IngressProcessor implements Runnable {
         this.consumerSequence = Objects.requireNonNull(consumerSequence, "consumerSequence");
         this.engine = Objects.requireNonNull(engine, "engine");
         this.ahead = List.copyOf(ahead);
+        this.after = List.copyOf(after);
         this.tracker = Objects.requireNonNull(tracker, "tracker");
         this.thread = new Thread(this, "business-logic-processor");
         this.thread.setDaemon(true);
@@ -103,6 +107,18 @@ public final class IngressProcessor implements Runnable {
         }
     }
 
+    private void notifyAfter(IngressEvent event, long sequence) {
+        for (IngressObserver observer : after) {
+            try {
+                observer.afterEvent(event, sequence);
+            } catch (RuntimeException ex) {
+                if (event.failure() == null && event.matchResult() == null && event.value() == null) {
+                    event.storeFailure(ex);
+                }
+            }
+        }
+    }
+
     private void dispatch(IngressEvent event, long sequence) {
         try {
             if (event.kind() == IngressEvent.Kind.SKIP) {
@@ -121,6 +137,7 @@ public final class IngressProcessor implements Runnable {
                 }
             }
         } finally {
+            notifyAfter(event, sequence);
             tracker.onProcessed(event);
             event.markReady();
         }

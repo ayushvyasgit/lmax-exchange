@@ -5,13 +5,21 @@ import exchange.disruptor.MultiProducerSequencer;
 import exchange.disruptor.ProcessingSequenceBarrier;
 import exchange.disruptor.RingBuffer;
 import exchange.disruptor.Sequence;
+import exchange.domain.AccountRegistry;
+import exchange.domain.Instrument;
+import exchange.domain.InstrumentRegistry;
 import exchange.domain.NewOrder;
 import exchange.ingress.IngressEvent;
 import exchange.ingress.IngressHandler;
 import exchange.ingress.IngressProcessor;
 import exchange.ingress.IngressStatus;
 import exchange.ingress.IngressTracker;
+import exchange.journal.Journal;
+import exchange.journal.JournalReplayer;
+import exchange.journal.JournalStage;
+import exchange.journal.ReplayReport;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.TimeUnit;
@@ -23,7 +31,9 @@ import java.util.function.Function;
  * Multi-producer input ring in front of the single-threaded matching engine.
  * HTTP threads claim a preallocated {@link IngressEvent}, publish it, and block on that slot
  * until the business-logic thread has written the {@link MatchResult}. The book has no locks.
- * A command running on the processor must not call back into the gateway.
+ * The journal is the last stage before the match: the command line is stored before the book
+ * changes, and the outcome is sealed before the slot is marked ready. A command running on the
+ * processor must not call back into the gateway.
  */
 public final class EngineGateway implements AutoCloseable {
     public static final String WAIT_STRATEGY = "blocking";
@@ -32,6 +42,9 @@ public final class EngineGateway implements AutoCloseable {
     private final ProcessingSequenceBarrier barrier;
     private final IngressTracker tracker;
     private final IngressProcessor processor;
+    private final Journal journal;
+    private final InstrumentRegistry instruments;
+    private final AccountRegistry accounts;
     private final AtomicBoolean open = new AtomicBoolean(true);
 
     public EngineGateway(MatchingEngine engine) {
@@ -40,7 +53,13 @@ public final class EngineGateway implements AutoCloseable {
 
     public EngineGateway(MatchingEngine engine, int capacity, List<IngressHandler> aheadOfMatch) {
         Objects.requireNonNull(engine, "engine");
-        List<IngressHandler> ahead = List.copyOf(aheadOfMatch);
+        this.instruments = new InstrumentRegistry(engine.instruments());
+        this.accounts = new AccountRegistry(engine.accounts());
+        this.journal = new Journal();
+        JournalStage stage = new JournalStage(journal);
+        List<IngressHandler> ahead = new ArrayList<>(aheadOfMatch.size() + 1);
+        ahead.addAll(aheadOfMatch);
+        ahead.add(stage);
         this.tracker = new IngressTracker();
         BlockingWaitStrategy waitStrategy = new BlockingWaitStrategy();
         Sequence consumerSequence = new Sequence(Sequence.INITIAL);
@@ -52,7 +71,7 @@ public final class EngineGateway implements AutoCloseable {
         );
         this.ring = new RingBuffer<>(sequencer, consumerSequence, IngressEvent::new);
         this.barrier = new ProcessingSequenceBarrier(sequencer, waitStrategy, sequencer.cursorSequence());
-        this.processor = new IngressProcessor(ring, barrier, consumerSequence, engine, ahead, tracker);
+        this.processor = new IngressProcessor(ring, barrier, consumerSequence, engine, ahead, List.of(stage), tracker);
         this.processor.start();
     }
 
@@ -91,6 +110,18 @@ public final class EngineGateway implements AutoCloseable {
 
     public IngressStatus status() {
         return tracker.snapshot(ring, barrier.isRunning(), WAIT_STRATEGY);
+    }
+
+    public Journal.Snapshot journalSnapshot() {
+        return journal.snapshot();
+    }
+
+    public ReplayReport replayJournal() {
+        return JournalReplayer.replay(journal.snapshot(), instruments, accounts);
+    }
+
+    public List<Instrument> instruments() {
+        return instruments.all();
     }
 
     @Override
