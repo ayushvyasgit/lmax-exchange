@@ -137,4 +137,28 @@ describe("createHttpClient", () => {
     });
     await expect(client.replay()).resolves.toMatchObject({ matched: 1, chainValid: true });
   });
+
+  it("reads the replica cursor", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("http://exchange.test/api/v1/replication?limit=8");
+      return jsonResponse(200, {
+        running: true,
+        confirmedIndex: 2,
+        confirmedChain: "abc12345",
+        primaryAppended: 2,
+        primaryChain: "abc12345",
+        lag: 0,
+        inStep: true,
+        chainsEqual: true,
+        entries: [{ index: 2, checksum: "abc12345", line: "CANCEL 4" }],
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.replication()).resolves.toMatchObject({
+      confirmedIndex: 2,
+      confirmedChain: "abc12345",
+      inStep: true,
+      entries: [{ line: "CANCEL 4" }],
+    });
+  });
 });

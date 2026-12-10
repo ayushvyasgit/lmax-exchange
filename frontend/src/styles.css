@@ -165,7 +165,7 @@ button { cursor: pointer; }
 .journal p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
 
 .journal-table {
-  max-height: 108px;
+  max-height: 72px;
   overflow: auto;
   min-width: 0;
 }
@@ -188,6 +188,58 @@ button { cursor: pointer; }
 .journal-replay button:disabled { opacity: 0.6; cursor: progress; }
 
 .journal-bad { color: var(--sell); }
+
+.replica {
+  display: grid;
+  grid-template-columns: minmax(180px, 240px) minmax(0, 1fr) minmax(220px, 320px);
+  gap: 4px 16px;
+  align-items: center;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #101816;
+}
+
+.replica h2 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.replica p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+.replica-line { min-width: 0; }
+
+.replica-line p {
+  margin: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.replica-line span { color: var(--muted); margin-right: 8px; }
+
+.replica-line span:last-child { margin-right: 0; margin-left: 8px; }
+
+.replica-differ { color: var(--sell); }
+
+.replica-empty { margin: 0; color: var(--muted); font-size: 12px; }
+
+.replica-chains, .replica-counts { font-family: var(--mono); }
+
+.replica-counts {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+}
+
+.replica-counts strong { color: var(--text); font-weight: 600; }
+
+.replica-wait { color: var(--gold); }
+
+.replica-bad { color: var(--sell); }
 
 .ring-meter {
   display: grid;
@@ -406,7 +458,7 @@ td.sell { color: var(--sell); }
   body { overflow: auto; }
   .pit { height: auto; min-height: 100vh; overflow: visible; }
   .rail { flex-wrap: wrap; }
-  .ingress, .journal { grid-template-columns: 1fr; }
+  .ingress, .journal, .replica { grid-template-columns: 1fr; }
   .workspace {
     grid-template-columns: 1fr;
     grid-template-rows: none;

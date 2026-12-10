@@ -153,6 +153,37 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
       matched: 1,
       mismatches: [],
     })),
+    replication: vi.fn(async () => ({
+      running: true,
+      confirmedIndex: 1,
+      confirmedChain: "abc12345",
+      primaryAppended: 1,
+      primaryChain: "abc12345",
+      pending: 0,
+      lag: 0,
+      inStep: true,
+      chainsEqual: true,
+      prefixMatches: true,
+      chainValid: true,
+      rejected: 0,
+      abandoned: 0,
+      dropped: 0,
+      retained: 1,
+      lastReject: null,
+      lastRejectDetail: null,
+      lastRejectIndex: 0,
+      bytes: 48,
+      capacity: 4096,
+      entries: [
+        {
+          index: 1,
+          ringSequence: 0,
+          checksum: "abc12345",
+          line: "ENTER 7:BTC-USD BUY LIMIT GTC 9900 2 4:desk 4:DESK",
+          bytes: 48,
+        },
+      ],
+    })),
     ...overrides,
   };
 }
@@ -176,6 +207,10 @@ describe("App", () => {
     expect(await screen.findByRole("region", { name: "Journal" })).toHaveTextContent(
       "ENTER BUY 2 @ 99.00 BTC-USD DESK (desk)",
     );
+    expect(await screen.findByRole("region", { name: "Replica" })).toHaveTextContent(
+      "Replica 1 of 1 · chain abc12345 · in step",
+    );
+    expect(screen.getByRole("region", { name: "Replica" })).toHaveTextContent("Confirmed lines match the journal.");
   });
 
   it("keeps the book when the ring cannot be read", async () => {

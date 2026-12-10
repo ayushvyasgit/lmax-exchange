@@ -5,6 +5,7 @@ import { ExecBanner } from "./components/ExecBanner";
 import { Executions } from "./components/Executions";
 import { IngressStrip } from "./components/IngressStrip";
 import { JournalStrip } from "./components/JournalStrip";
+import { ReplicaStrip } from "./components/ReplicaStrip";
 import { OrderBook } from "./components/OrderBook";
 import { OrderTicket, type TicketValue } from "./components/OrderTicket";
 import { Positions } from "./components/Positions";
@@ -15,6 +16,7 @@ import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side }
 import { useIngress } from "./useIngress";
 import { useJournal } from "./useJournal";
 import { useMarket } from "./useMarket";
+import { useReplica } from "./useReplica";
 
 const EMPTY_TICKET: TicketValue = {
   side: "BUY",
@@ -59,6 +61,7 @@ export function App({
   const instrument = instruments.find((item) => item.symbol === symbol) ?? null;
   const ingress = useIngress(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const journal = useJournal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
+  const replica = useReplica(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const { book, trades, orders, positions, reports, health, reload } = useMarket(
     client,
     symbol,
@@ -171,7 +174,7 @@ export function App({
           <h1>
             LMAX <span>Exchange</span>
           </h1>
-          <p>Journaled price-time book</p>
+          <p>Replicated price-time book</p>
         </div>
         <nav className="symbols" aria-label="Symbols">
           {instruments.map((item) => (
@@ -204,6 +207,11 @@ export function App({
         replaying={journal.replaying}
         symbol={symbol}
         onReplay={() => void journal.replayNow()}
+      />
+      <ReplicaStrip
+        status={replica.status}
+        error={replica.error}
+        journal={journal.snapshot?.entries ?? []}
       />
 
       <div className="workspace">

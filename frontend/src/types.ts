@@ -216,3 +216,40 @@ export interface ReplayReport {
   matched: number;
   mismatches: ReplayMismatch[];
 }
+
+/** One line the replica has confirmed for itself. */
+export interface ReplicaEntry {
+  index: number;
+  ringSequence: number;
+  checksum: string;
+  line: string;
+  bytes: number;
+}
+
+/**
+ * The replica cursor next to the primary journal.
+ * Entries are the replica's own copy, newest first.
+ */
+export interface ReplicationStatus {
+  running: boolean;
+  confirmedIndex: number;
+  confirmedChain: string;
+  primaryAppended: number;
+  primaryChain: string;
+  pending: number;
+  lag: number;
+  inStep: boolean;
+  chainsEqual: boolean;
+  prefixMatches: boolean;
+  chainValid: boolean;
+  rejected: number;
+  abandoned: number;
+  dropped: number;
+  retained: number;
+  lastReject: string | null;
+  lastRejectDetail: string | null;
+  lastRejectIndex: number;
+  bytes: number;
+  capacity: number;
+  entries: ReplicaEntry[];
+}
