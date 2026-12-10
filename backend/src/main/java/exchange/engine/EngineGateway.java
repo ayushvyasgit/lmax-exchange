@@ -18,6 +18,9 @@ import exchange.journal.Journal;
 import exchange.journal.JournalReplayer;
 import exchange.journal.JournalStage;
 import exchange.journal.ReplayReport;
+import exchange.replicate.ReplicationStage;
+import exchange.replicate.ReplicationStatus;
+import exchange.replicate.Replicator;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -31,8 +34,9 @@ import java.util.function.Function;
  * Multi-producer input ring in front of the single-threaded matching engine.
  * HTTP threads claim a preallocated {@link IngressEvent}, publish it, and block on that slot
  * until the business-logic thread has written the {@link MatchResult}. The book has no locks.
- * The journal is the last stage before the match: the command line is stored before the book
- * changes, and the outcome is sealed before the slot is marked ready. A command running on the
+ * The journal stores the command line, then the replica thread recomputes its checksum.
+ * The match runs only after that ack. A refusal drops the open record, so the book does not
+ * change. The outcome is sealed before the slot is marked ready. A command running on the
  * processor must not call back into the gateway.
  */
 public final class EngineGateway implements AutoCloseable {
@@ -43,6 +47,7 @@ public final class EngineGateway implements AutoCloseable {
     private final IngressTracker tracker;
     private final IngressProcessor processor;
     private final Journal journal;
+    private final Replicator replicator;
     private final InstrumentRegistry instruments;
     private final AccountRegistry accounts;
     private final AtomicBoolean open = new AtomicBoolean(true);
@@ -52,14 +57,30 @@ public final class EngineGateway implements AutoCloseable {
     }
 
     public EngineGateway(MatchingEngine engine, int capacity, List<IngressHandler> aheadOfMatch) {
+        this(engine, capacity, aheadOfMatch, Replicator.create());
+    }
+
+    /**
+     * Starts and closes {@code replicator}. The caller leaves it unstarted. A pause on that
+     * replicator runs on the replica thread and must not call back into this gateway.
+     */
+    public EngineGateway(
+            MatchingEngine engine,
+            int capacity,
+            List<IngressHandler> aheadOfMatch,
+            Replicator replicator
+    ) {
         Objects.requireNonNull(engine, "engine");
+        this.replicator = Objects.requireNonNull(replicator, "replicator");
         this.instruments = new InstrumentRegistry(engine.instruments());
         this.accounts = new AccountRegistry(engine.accounts());
         this.journal = new Journal();
         JournalStage stage = new JournalStage(journal);
-        List<IngressHandler> ahead = new ArrayList<>(aheadOfMatch.size() + 1);
+        ReplicationStage replication = new ReplicationStage(journal, replicator);
+        List<IngressHandler> ahead = new ArrayList<>(aheadOfMatch.size() + 2);
         ahead.addAll(aheadOfMatch);
         ahead.add(stage);
+        ahead.add(replication);
         this.tracker = new IngressTracker();
         BlockingWaitStrategy waitStrategy = new BlockingWaitStrategy();
         Sequence consumerSequence = new Sequence(Sequence.INITIAL);
@@ -72,7 +93,13 @@ public final class EngineGateway implements AutoCloseable {
         this.ring = new RingBuffer<>(sequencer, consumerSequence, IngressEvent::new);
         this.barrier = new ProcessingSequenceBarrier(sequencer, waitStrategy, sequencer.cursorSequence());
         this.processor = new IngressProcessor(ring, barrier, consumerSequence, engine, ahead, List.of(stage), tracker);
-        this.processor.start();
+        this.replicator.start();
+        try {
+            this.processor.start();
+        } catch (RuntimeException ex) {
+            this.replicator.close();
+            throw ex;
+        }
     }
 
     public static EngineGateway create() {
@@ -120,6 +147,11 @@ public final class EngineGateway implements AutoCloseable {
         return JournalReplayer.replay(journal.snapshot(), instruments, accounts);
     }
 
+    /** A read of the replica cursor. This does not enter the input ring. */
+    public ReplicationStatus replicationStatus() {
+        return replicator.status(journal.snapshot());
+    }
+
     public List<Instrument> instruments() {
         return instruments.all();
     }
@@ -130,13 +162,16 @@ public final class EngineGateway implements AutoCloseable {
             return;
         }
         processor.shutdown();
+        replicator.close();
         try {
             if (!processor.awaitTermination(2, TimeUnit.SECONDS)) {
                 processor.halt();
+                replicator.close();
             }
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             processor.halt();
+            replicator.close();
         }
     }
 

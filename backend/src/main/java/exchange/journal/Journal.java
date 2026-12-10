@@ -101,6 +101,29 @@ public final class Journal {
         seal(JournalOutcome.from(event));
     }
 
+    /** The record {@link #append} opened and {@link #seal} has not finished. Null when nothing is open. */
+    public JournalRecord openRecord() {
+        return pending;
+    }
+
+    /**
+     * Drops the open record and returns the chain to the previous link.
+     * The business-logic thread calls this when the replica refuses the line, so a command
+     * that was not confirmed never stays in the log. A sealed record cannot be abandoned.
+     */
+    public void abandon() {
+        if (pending == null) {
+            throw new IllegalStateException("no journal record is open");
+        }
+        long index = pending.index();
+        int previous = pending.previousChain();
+        retained[slot(index)] = null;
+        chain = previous;
+        appended = index - 1;
+        pending = null;
+        publish();
+    }
+
     public Snapshot snapshot() {
         return snapshot;
     }

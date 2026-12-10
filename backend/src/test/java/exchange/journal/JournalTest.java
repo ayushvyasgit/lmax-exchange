@@ -235,6 +235,41 @@ class JournalTest {
     }
 
     @Test
+    void abandoningAnOpenRecordRewindsTheChain() {
+        Journal journal = new Journal();
+        assertThrows(IllegalStateException.class, journal::abandon);
+
+        journal.append(enter(0L, order("one")), 0L);
+        Journal.Snapshot open = journal.snapshot();
+        journal.abandon();
+        assertEquals(0L, journal.snapshot().appended());
+        assertEquals(0, journal.snapshot().pending());
+        assertEquals(JournalChain.GENESIS, journal.snapshot().chain());
+        assertTrue(journal.snapshot().entries().isEmpty());
+        assertEquals(1L, open.appended());
+        assertTrue(open.entries().get(0).open());
+
+        journal.append(enter(1L, order("two")), 1L);
+        assertEquals(1L, journal.openRecord().index());
+        journal.seal(applied(1));
+        int firstChain = journal.snapshot().chain();
+        journal.append(cancel(2L, 1L), 2L);
+        assertEquals(2L, journal.openRecord().index());
+        journal.abandon();
+        assertEquals(1L, journal.snapshot().appended());
+        assertEquals(0, journal.snapshot().pending());
+        assertEquals(firstChain, journal.snapshot().chain());
+        assertEquals(1, journal.snapshot().entries().size());
+        assertEquals(1L, journal.snapshot().entries().get(0).index());
+        assertThrows(IllegalStateException.class, journal::abandon);
+
+        journal.append(cancel(3L, 1L), 3L);
+        assertEquals(2L, journal.openRecord().index());
+        assertEquals(firstChain, journal.openRecord().previousChain());
+        assertTrue(journal.openRecord().line().startsWith("CANCEL "));
+    }
+
+    @Test
     void anOpenCancelCannotBeSealedByARead() {
         Journal journal = new Journal();
         journal.append(cancel(1L, 4L), 1L);
