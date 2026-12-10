@@ -10,8 +10,10 @@ import exchange.api.dto.OrderDto;
 import exchange.api.dto.OrdersDto;
 import exchange.api.dto.PlaceOrderResponse;
 import exchange.api.dto.PositionDto;
+import exchange.api.dto.ReplicaEntryDto;
 import exchange.api.dto.ReplayDto;
 import exchange.api.dto.ReplayMismatchDto;
+import exchange.api.dto.ReplicationDto;
 import exchange.api.dto.TradeDto;
 import exchange.domain.Account;
 import exchange.domain.DepthSnapshot;
@@ -31,6 +33,8 @@ import exchange.journal.JournalOutcome;
 import exchange.journal.JournalRecord;
 import exchange.journal.ReplayMismatch;
 import exchange.journal.ReplayReport;
+import exchange.replicate.ReplicaRecord;
+import exchange.replicate.ReplicationStatus;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -160,6 +164,47 @@ public final class ViewMapper {
                 snapshot.dropped(),
                 snapshot.pending(),
                 JournalChain.hex(snapshot.chain()),
+                List.copyOf(entries)
+        );
+    }
+
+    public ReplicationDto replication(ReplicationStatus status, int limit) {
+        if (limit < 1) {
+            throw new IllegalArgumentException("limit must be positive");
+        }
+        List<ReplicaEntryDto> entries = new ArrayList<>();
+        List<ReplicaRecord> all = status.entries();
+        for (int i = all.size() - 1; i >= 0 && entries.size() < limit; i--) {
+            ReplicaRecord record = all.get(i);
+            entries.add(new ReplicaEntryDto(
+                    record.index(),
+                    record.ringSequence(),
+                    JournalChain.hex(record.chain()),
+                    record.line(),
+                    record.bytes()
+            ));
+        }
+        return new ReplicationDto(
+                status.running(),
+                status.confirmedIndex(),
+                JournalChain.hex(status.confirmedChain()),
+                status.primaryAppended(),
+                JournalChain.hex(status.primaryChain()),
+                status.pending(),
+                status.lag(),
+                status.inStep(),
+                status.chainsEqual(),
+                status.prefixMatches(),
+                status.chainValid(),
+                status.rejected(),
+                status.abandoned(),
+                status.dropped(),
+                status.retained(),
+                status.lastReject() == null ? null : status.lastReject().name(),
+                status.lastRejectDetail(),
+                status.lastRejectIndex(),
+                status.bytes(),
+                status.capacity(),
                 List.copyOf(entries)
         );
     }

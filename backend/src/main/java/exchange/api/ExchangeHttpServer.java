@@ -21,6 +21,7 @@ import exchange.engine.EngineGateway;
 import exchange.engine.MatchResult;
 import exchange.engine.MatchingEngine;
 import exchange.engine.MatchingException;
+import exchange.replicate.ReplicationException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -119,6 +120,14 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 ingress(exchange);
                 return;
             }
+            if ("/api/v1/replication".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                replication(exchange);
+                return;
+            }
             if ("/api/v1/journal/replay".equals(path)) {
                 if (!"GET".equals(method)) {
                     methodNotAllowed(exchange);
@@ -211,6 +220,8 @@ public final class ExchangeHttpServer implements AutoCloseable {
             writeError(exchange, 400, "BAD_REQUEST", "request body is not valid JSON");
         } catch (IllegalArgumentException ex) {
             writeError(exchange, 400, "BAD_REQUEST", ex.getMessage());
+        } catch (ReplicationException ex) {
+            writeError(exchange, 503, ex.reason().name(), ex.getMessage());
         } catch (Exception ex) {
             ex.printStackTrace();
             writeError(exchange, 500, "INTERNAL", "unexpected error");
@@ -230,6 +241,11 @@ public final class ExchangeHttpServer implements AutoCloseable {
 
     private void ingress(HttpExchange exchange) throws IOException {
         writeJson(exchange, 200, gateway.status());
+    }
+
+    private void replication(HttpExchange exchange) throws IOException {
+        int limit = intParam(query(exchange), "limit", 8, 1, 40);
+        writeJson(exchange, 200, views.replication(gateway.replicationStatus(), limit));
     }
 
     private void journal(HttpExchange exchange) throws IOException {
