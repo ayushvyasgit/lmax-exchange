@@ -45,13 +45,20 @@ public final class ReplicaLog {
         try {
             accept(frame);
         } catch (ReplicaRejectException ex) {
-            rejected++;
-            lastReject = ex.reason();
-            lastRejectDetail = ex.getMessage();
-            lastRejectIndex = frame.index();
-            publish();
+            refuse(frame, ex);
             throw ex;
         }
+    }
+
+    /** Records a refusal that happened before {@link #accept} stored the line. The cursor does not move. */
+    public void refuse(ReplicaFrame frame, ReplicaRejectException rejection) {
+        Objects.requireNonNull(frame, "frame");
+        Objects.requireNonNull(rejection, "rejection");
+        rejected++;
+        lastReject = rejection.reason();
+        lastRejectDetail = rejection.getMessage();
+        lastRejectIndex = frame.index();
+        publish();
     }
 
     public Snapshot snapshot() {
