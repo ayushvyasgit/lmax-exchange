@@ -1,0 +1,288 @@
+package exchange.replicate;
+
+import exchange.journal.Journal;
+import exchange.journal.JournalChain;
+import exchange.journal.JournalRecord;
+
+import java.nio.charset.StandardCharsets;
+import java.util.List;
+import java.util.Objects;
+
+/**
+ * The replica's own copy of confirmed journal lines. The replica thread is the only writer.
+ * A frame is stored only after this log recomputes the checksum from the previous link and
+ * the line bytes. A refusal leaves the cursor where it was. Readers take {@link #snapshot()}.
+ */
+public final class ReplicaLog {
+    public static final int MAX_LINE = 8_192;
+
+    private final int capacity;
+    private final ReplicaRecord[] retained;
+    private long confirmed;
+    private int chain = JournalChain.GENESIS;
+    private long bytes;
+    private long rejected;
+    private ReplicaReject lastReject;
+    private String lastRejectDetail;
+    private long lastRejectIndex;
+    private volatile Snapshot snapshot;
+
+    public ReplicaLog() {
+        this(Journal.DEFAULT_CAPACITY);
+    }
+
+    public ReplicaLog(int capacity) {
+        if (capacity < 1 || capacity > 1_048_576) {
+            throw new IllegalArgumentException("replica capacity must be between 1 and 1048576");
+        }
+        this.capacity = capacity;
+        this.retained = new ReplicaRecord[capacity];
+        this.snapshot = Snapshot.empty(capacity);
+    }
+
+    public void confirm(ReplicaFrame frame) {
+        Objects.requireNonNull(frame, "frame");
+        try {
+            accept(frame);
+        } catch (ReplicaRejectException ex) {
+            rejected++;
+            lastReject = ex.reason();
+            lastRejectDetail = ex.getMessage();
+            lastRejectIndex = frame.index();
+            publish();
+            throw ex;
+        }
+    }
+
+    public Snapshot snapshot() {
+        return snapshot;
+    }
+
+    private void accept(ReplicaFrame frame) {
+        malformed(frame.line());
+        long expected = confirmed + 1;
+        if (frame.index() < expected) {
+            throw new ReplicaRejectException(
+                    ReplicaReject.DUPLICATE,
+                    "index " + frame.index() + " is already confirmed"
+            );
+        }
+        if (frame.index() > expected) {
+            throw new ReplicaRejectException(
+                    ReplicaReject.GAP,
+                    "expected index " + expected + " and received " + frame.index()
+            );
+        }
+        if (frame.previousChain() != chain) {
+            throw new ReplicaRejectException(
+                    ReplicaReject.LINK,
+                    "previous link " + JournalChain.hex(frame.previousChain())
+                            + " does not follow " + JournalChain.hex(chain)
+            );
+        }
+        int computed = JournalChain.link(chain, frame.line());
+        if (computed != frame.chain()) {
+            throw new ReplicaRejectException(
+                    ReplicaReject.CHECKSUM,
+                    "checksum " + JournalChain.hex(frame.chain())
+                            + " does not match " + JournalChain.hex(computed)
+            );
+        }
+        int size = utf8Length(frame.line());
+        ReplicaRecord record = new ReplicaRecord(
+                frame.index(),
+                frame.ringSequence(),
+                frame.previousChain(),
+                frame.chain(),
+                frame.line(),
+                size
+        );
+        retained[slot(frame.index())] = record;
+        chain = frame.chain();
+        confirmed = frame.index();
+        bytes += size;
+        publish();
+    }
+
+    private static void malformed(String line) {
+        if (line.isBlank()) {
+            throw new ReplicaRejectException(ReplicaReject.MALFORMED, "line is blank");
+        }
+        if (line.length() > MAX_LINE) {
+            throw new ReplicaRejectException(ReplicaReject.MALFORMED, "line is too long");
+        }
+        if (line.indexOf('\n') >= 0 || line.indexOf('\r') >= 0) {
+            throw new ReplicaRejectException(ReplicaReject.MALFORMED, "line contains a break");
+        }
+    }
+
+    private void publish() {
+        int kept = (int) Math.min(confirmed, capacity);
+        long first = kept == 0 ? 1 : confirmed - kept + 1;
+        ReplicaRecord[] view = new ReplicaRecord[kept];
+        for (int i = 0; i < kept; i++) {
+            long index = first + i;
+            ReplicaRecord record = retained[slot(index)];
+            if (record == null || record.index() != index) {
+                throw new IllegalStateException("replica slot " + index + " is missing");
+            }
+            view[i] = record;
+        }
+        snapshot = new Snapshot(
+                capacity,
+                confirmed,
+                kept,
+                confirmed - kept,
+                chain,
+                bytes,
+                rejected,
+                lastReject,
+                lastRejectDetail,
+                lastRejectIndex,
+                holds(view),
+                List.of(view)
+        );
+    }
+
+    private boolean holds(ReplicaRecord[] view) {
+        if (view.length == 0) {
+            return confirmed == 0 && chain == JournalChain.GENESIS;
+        }
+        if (confirmed == view.length && view[0].previousChain() != JournalChain.GENESIS) {
+            return false;
+        }
+        long expectedIndex = confirmed - view.length + 1;
+        int rolling = view[0].previousChain();
+        for (ReplicaRecord record : view) {
+            if (record.index() != expectedIndex || record.previousChain() != rolling) {
+                return false;
+            }
+            int next = JournalChain.link(rolling, record.line());
+            if (next != record.chain()) {
+                return false;
+            }
+            rolling = next;
+            expectedIndex++;
+        }
+        return rolling == chain && view[view.length - 1].index() == confirmed;
+    }
+
+    private int slot(long index) {
+        return (int) ((index - 1) % capacity);
+    }
+
+    private static int utf8Length(String line) {
+        return line.getBytes(StandardCharsets.UTF_8).length;
+    }
+
+    /**
+     * A consistent view of the confirmed window. {@code entries} runs from the oldest retained
+     * record to the newest. {@code bytes} counts every confirmed line, including ones that
+     * have fallen out of the window. {@code chain} is the link of the newest confirmed line.
+     */
+    public record Snapshot(
+            int capacity,
+            long confirmed,
+            int retained,
+            long dropped,
+            int chain,
+            long bytes,
+            long rejected,
+            ReplicaReject lastReject,
+            String lastRejectDetail,
+            long lastRejectIndex,
+            boolean chainValid,
+            List<ReplicaRecord> entries
+    ) {
+        public Snapshot {
+            if (capacity < 1) {
+                throw new IllegalArgumentException("capacity must be positive");
+            }
+            if (confirmed < 0 || dropped < 0 || retained < 0 || bytes < 0 || rejected < 0 || lastRejectIndex < 0) {
+                throw new IllegalArgumentException("replica counts must be non-negative");
+            }
+            entries = List.copyOf(entries);
+            if (entries.size() != retained) {
+                throw new IllegalArgumentException("retained count does not match the entries");
+            }
+            if (retained > capacity) {
+                throw new IllegalArgumentException("retained count exceeds capacity");
+            }
+            if (confirmed == 0) {
+                if (retained != 0 || dropped != 0) {
+                    throw new IllegalArgumentException("an empty replica has no records");
+                }
+            } else if (dropped != confirmed - retained) {
+                throw new IllegalArgumentException("dropped count does not match");
+            }
+            if (rejected == 0 && lastReject != null) {
+                throw new IllegalArgumentException("a reject needs a count");
+            }
+            if (rejected > 0 && (lastReject == null || lastRejectIndex <= 0)) {
+                throw new IllegalArgumentException("a reject needs a reason and an index");
+            }
+        }
+
+        public static Snapshot empty(int capacity) {
+            return new Snapshot(capacity, 0L, 0, 0L, JournalChain.GENESIS, 0L, 0L, null, null, 0L, true, List.of());
+        }
+
+        public ReplicaRecord find(long index) {
+            for (ReplicaRecord record : entries) {
+                if (record.index() == index) {
+                    return record;
+                }
+            }
+            return null;
+        }
+
+        /**
+         * The lines this replica has confirmed agree with the primary records at those indexes.
+         * A primary record past the replica cursor is not a mismatch: it has not been confirmed yet.
+         */
+        public boolean linesMatch(Journal.Snapshot primary) {
+            Objects.requireNonNull(primary, "primary");
+            for (JournalRecord record : primary.entries()) {
+                if (record.index() > confirmed) {
+                    continue;
+                }
+                if (!same(find(record.index()), record)) {
+                    return false;
+                }
+            }
+            long journalFirst = primary.entries().isEmpty()
+                    ? Long.MAX_VALUE
+                    : primary.entries().get(0).index();
+            for (ReplicaRecord copy : entries) {
+                if (copy.index() < journalFirst) {
+                    continue;
+                }
+                JournalRecord record = journalRecord(primary, copy.index());
+                if (!same(copy, record)) {
+                    return false;
+                }
+            }
+            return true;
+        }
+
+        private static boolean same(ReplicaRecord copy, JournalRecord record) {
+            if (copy == null || record == null) {
+                return false;
+            }
+            return copy.line().equals(record.line())
+                    && copy.chain() == record.chain()
+                    && copy.previousChain() == record.previousChain()
+                    && copy.ringSequence() == record.ringSequence()
+                    && copy.index() == record.index();
+        }
+
+        private static JournalRecord journalRecord(Journal.Snapshot primary, long index) {
+            for (JournalRecord record : primary.entries()) {
+                if (record.index() == index) {
+                    return record;
+                }
+            }
+            return null;
+        }
+    }
+}
