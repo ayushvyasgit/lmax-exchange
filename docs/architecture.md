@@ -1,14 +1,15 @@
 # Architecture
 
-The exchange is a deterministic matching engine, an HTTP ingress, a market-data socket, and a trading screen. Orders are claimed on the input ring. The journal records each enter and cancel before the book changes. The matching rules do not read the clock, so a replay of the same lines produces the same ids.
+The exchange is a deterministic matching engine, an HTTP ingress, a market-data socket, and a trading screen. Orders are claimed on the input ring. The journal records each enter and cancel, and a second thread confirms those bytes, before the book changes. The matching rules do not read the clock, so a replay of the same lines produces the same ids.
 
 ## What runs today
 
 ```
 browser --REST-->  ExchangeHttpServer  --claim-->  input ring  -->  business-logic thread
-browser --WS---->  MarketSocketServer --subscribe-->     |  journal, then MatchingEngine
+browser --WS---->  MarketSocketServer --subscribe-->     |  journal, replica ack, then MatchingEngine
                          ^                               |
                     writer thread                   MarketDataHub.onMarket
+                                              replica-processor
 ```
 
 `ExchangeHttpServer` uses the JDK HTTP server. Its threads parse JSON and format responses. Order entry and cancel are copied into a preallocated `IngressEvent` and published on the input ring. Reads still go through `EngineGateway.execute`, which is the same ring with an `APPLY` command, so the book stays single-threaded. The consumer thread is named `business-logic-processor`. The book has no locks.
@@ -17,7 +18,7 @@ The ring is multi-producer. Each HTTP thread claims the next sequence with a CAS
 
 Stages in front of the match implement `IngressHandler`. They run on the consumer, in order, and they do not receive the engine. `MatchingHandler` is the only stage that calls it, and it runs last. A handler that throws rejects the command before the book changes.
 
-The journal is the last of those stages. On an enter or a cancel it appends one canonical line and links it to the previous line with a CRC-32 before `MatchingEngine` runs. Reads (`APPLY`) and skipped claims are not commands, so they are not logged. After the match, an observer on the same thread seals the outcome onto that record: the order id, the status, the trade ids, the reject reason, or the fault. Sealing does not change the line the checksum covers. A handler ahead of the journal that throws leaves both the log and the book unchanged. The retained window holds 4096 records. `GET /api/v1/journal` reads a snapshot published by the consumer and does not enter the ring. `GET /api/v1/journal/replay` decodes the sealed lines into a fresh engine and compares order ids, trade ids, rejects, and faults. A dropped prefix, or a record that is still open, is checksummed and is not applied.
+The journal is the stage before replication. On an enter or a cancel it appends one canonical line and links it to the previous line with a CRC-32. Reads (`APPLY`) and skipped claims are not commands, so they are not logged and they are not replicated. The replication stage then copies that line onto a single-producer ring. The `replica-processor` thread recomputes the checksum from the previous link and the line bytes. It refuses a gap, a duplicate index, a previous link that is not its cursor, a checksum that does not match the bytes, or a blank, broken, or oversized line. The business-logic thread waits on that ack, keyed by the ring ticket so a refused index can be offered again. Only an accept is durable, and only then does `MatchingEngine` run. A refusal drops the open journal record, counts the attempt as abandoned, and returns the error to the caller. The book does not change. After the match, an observer on the business-logic thread seals the outcome onto the record: the order id, the status, the trade ids, the reject reason, or the fault. Sealing does not change the line the checksum covers. A handler ahead of the journal that throws leaves the log, the replica, and the book unchanged. The retained window holds 4096 records on both sides. `GET /api/v1/journal` and `GET /api/v1/replication` read snapshots published by those threads and do not enter the input ring. `GET /api/v1/journal/replay` decodes the sealed lines into a fresh engine and compares order ids, trade ids, rejects, and faults. A dropped prefix, or a record that is still open, is checksummed and is not applied. A command the replica refused is not in the log, so replay does not see it.
 
 `MarketSocketServer` speaks a small RFC 6455 subset on the next port (`WS_PORT` or `--ws-port`, default HTTP+1). The reader decodes masked client frames. Subscribe runs on the business-logic thread and enqueues a snapshot before any later command is published, so the client cannot miss a print between the snapshot and the next event. The listener must not call back into the engine and must not write the socket itself. A session writer drains a bounded queue; a slow consumer is closed. Marshalling still happens on the business-logic thread. An output disruptor would move that off the book later. The dev server proxies `/ws` to the socket port.
 
@@ -54,7 +55,7 @@ Orders carry an account. A blank account is `DESK`. `TAKER` is the other built-i
 
 ## HTTP contract
 
-Accepted orders return `201` with `{ order, trades, reports }`. Business rejects return `422` with the same shape and `order.status = REJECTED`. Malformed JSON, a bad price string, and a missing field return `400` with `{ code, message }` and create nothing. Unknown symbols and unknown orders return `404`.
+Accepted orders return `201` with `{ order, trades, reports }`. Business rejects return `422` with the same shape and `order.status = REJECTED`. Malformed JSON, a bad price string, and a missing field return `400` with `{ code, message }` and create nothing. Unknown symbols and unknown orders return `404`. A replica refusal returns `503` with the replica's reason (`CHECKSUM`, `LINK`, `GAP`, `CLOSED`, and the others) and creates nothing: the open journal line is dropped before the book changes.
 
 `GET /api/v1/orders?symbol=BTC-USD&working=true` is the blotter. `working=false` includes fills, cancels, and rejects for the life of the process. Terminal orders are not yet capped.
 
@@ -68,12 +69,14 @@ The strip under the header polls `GET /api/v1/ingress`. That read does not enter
 
 The journal strip under that polls `GET /api/v1/journal?limit=16`. Entries are newest first. A row whose symbol is the selected instrument is marked. Replay calls `GET /api/v1/journal/replay` once, on the button, and the verdict says whether the fresh engine agreed. A later command makes that verdict stale until the button is pressed again.
 
+The replica strip under the journal polls `GET /api/v1/replication?limit=8`. It shows the confirmed index against the primary append count, both checksums, and the newest line the replica stored. That line is the replica's copy, compared with the journal row of the same index. While a command is open and not yet confirmed the chains differ and the strip says it is waiting. A refusal stays on the counters after the log has rewound. The brand line says the book is replicated.
+
 Sample liquidity is not a special admin endpoint. The UI posts ten good-till-cancel limits on `DESK` around a fixed mid (BTC 65000, ETH 3500, gold 2650) in one-dollar steps, which is a legal gold tick. The ticket defaults to `TAKER`. Client order ids include a nonce so the button can be pressed again.
 
 ## What is deliberately absent
 
-- The input ring is in place. `MatchingEngine` is still free of threads, sockets, and clocks. The consumer is the only caller.
-- The journal is in the process, not on disk. Restarting forgets the book and the log. There is no snapshot. The brand line says the book is journaled. A handler ahead of the journal remains the seam for a stage that must reject a command before either the log or the book changes.
+- The input ring is in place. `MatchingEngine` is still free of threads, sockets, and clocks. The business-logic thread is the only caller. The replica thread never calls it.
+- The journal and the replica are in the process, not on disk, and the replica is not a second machine. Restarting forgets the book, the log, and the confirmed copy. There is no snapshot. A handler ahead of the journal remains the seam for a stage that must reject a command before either the log or the book changes.
 - No self-trade prevention. An account can trade with itself, and the position nets.
 - The market socket is a direct publisher, not an output disruptor. It does not yet carry a depth delta, only a trimmed snapshot of the book.
 - No authentication. Do not expose this process beyond a local demo.
@@ -85,11 +88,11 @@ An enter is `ENTER`, a length-prefixed symbol, the side, the type, the time in f
 
 The chain link is the IEEE CRC-32 of the previous link, as four big-endian bytes, followed by the UTF-8 bytes of the line. Each record stores the link it was built from, so a retained window can be checked without the records that fell out of it. The first record's previous link is zero.
 
-## Next: replication
+## Next: unmarshalling
 
-The journal is the log. The next stage should confirm those bytes on a second consumer before the business-logic thread treats the command as durable inside the process. The screen can show that replica cursor next to the journal chain. Do not write a snapshot until the line format above stays still. An output ring should still take over the market socket's marshalling later: move JSON encoding off the business-logic thread without changing the message types, and keep REST for the ticket and cancel.
+The replica confirms the journal bytes, and the business-logic thread still applies the `NewOrder` object that arrived on the input ring. The next stage should decode the confirmed line and apply that command, so a mismatch between the object and the bytes is rejected before the book changes. The screen can show the decoded command beside the replica line. Do not write a snapshot until the line format above stays still. An output ring should still take over the market socket's marshalling later: move JSON encoding off the business-logic thread without changing the message types, and keep REST for the ticket and cancel.
 
-The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`, `aFullRingParksProducersUntilTheConsumerMoves`, `theGatewayJournalsTheBookAndAReplayAgrees`) describe the property the ring keeps: many producers, one writer, a consistent book, a journal line before the match, and no claim past a full ring.
+The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`, `aFullRingParksProducersUntilTheConsumerMoves`, `theGatewayJournalsTheBookAndAReplayAgrees`, `theBookDoesNotChangeUntilTheReplicaConfirms`) describe the property the ring keeps: many producers, one writer, a consistent book, a journal line and a replica ack before the match, and no claim past a full ring.
 
 ## Run
 
