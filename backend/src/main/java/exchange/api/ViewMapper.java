@@ -1,6 +1,7 @@
 package exchange.api;
 
 import exchange.api.dto.AccountDto;
+import exchange.api.dto.DecodedCommandDto;
 import exchange.api.dto.DepthDto;
 import exchange.api.dto.ExecutionReportDto;
 import exchange.api.dto.InstrumentDto;
@@ -15,6 +16,7 @@ import exchange.api.dto.ReplayDto;
 import exchange.api.dto.ReplayMismatchDto;
 import exchange.api.dto.ReplicationDto;
 import exchange.api.dto.TradeDto;
+import exchange.api.dto.UnmarshalDto;
 import exchange.domain.Account;
 import exchange.domain.DepthSnapshot;
 import exchange.domain.ExecutionReport;
@@ -35,6 +37,8 @@ import exchange.journal.ReplayMismatch;
 import exchange.journal.ReplayReport;
 import exchange.replicate.ReplicaRecord;
 import exchange.replicate.ReplicationStatus;
+import exchange.unmarshal.DecodedCommand;
+import exchange.unmarshal.UnmarshalStatus;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -206,6 +210,54 @@ public final class ViewMapper {
                 status.bytes(),
                 status.capacity(),
                 List.copyOf(entries)
+        );
+    }
+
+    public UnmarshalDto unmarshal(UnmarshalStatus status, List<Instrument> instruments) {
+        return new UnmarshalDto(
+                status.decoded(),
+                status.rejected(),
+                status.malformed(),
+                status.lastReject() == null ? null : status.lastReject().name(),
+                status.lastRejectDetail(),
+                status.lastRejectIndex(),
+                status.command() == null ? null : command(status.command(), instruments)
+        );
+    }
+
+    private static DecodedCommandDto command(DecodedCommand command, List<Instrument> instruments) {
+        NewOrder order = command.order();
+        if (order == null) {
+            return new DecodedCommandDto(
+                    command.index(),
+                    command.kind().name(),
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    null,
+                    command.cancelOrderId(),
+                    command.line()
+            );
+        }
+        return new DecodedCommandDto(
+                command.index(),
+                command.kind().name(),
+                order.symbol(),
+                order.side().name(),
+                order.type().name(),
+                order.timeInForce().name(),
+                journalPrice(order.priceTicks(), order.symbol(), instruments),
+                order.priceTicks(),
+                order.quantity(),
+                order.clientOrderId(),
+                order.accountId(),
+                null,
+                command.line()
         );
     }
 

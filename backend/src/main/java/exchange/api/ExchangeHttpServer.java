@@ -22,6 +22,7 @@ import exchange.engine.MatchResult;
 import exchange.engine.MatchingEngine;
 import exchange.engine.MatchingException;
 import exchange.replicate.ReplicationException;
+import exchange.unmarshal.UnmarshalException;
 
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -128,6 +129,14 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 replication(exchange);
                 return;
             }
+            if ("/api/v1/unmarshal".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                writeJson(exchange, 200, views.unmarshal(gateway.unmarshalStatus(), gateway.instruments()));
+                return;
+            }
             if ("/api/v1/journal/replay".equals(path)) {
                 if (!"GET".equals(method)) {
                     methodNotAllowed(exchange);
@@ -222,6 +231,8 @@ public final class ExchangeHttpServer implements AutoCloseable {
             writeError(exchange, 400, "BAD_REQUEST", ex.getMessage());
         } catch (ReplicationException ex) {
             writeError(exchange, 503, ex.reason().name(), ex.getMessage());
+        } catch (UnmarshalException ex) {
+            writeError(exchange, 409, ex.reason().name(), ex.getMessage());
         } catch (Exception ex) {
             ex.printStackTrace();
             writeError(exchange, 500, "INTERNAL", "unexpected error");
