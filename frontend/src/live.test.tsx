@@ -132,6 +132,15 @@ function api(): ExchangeApi {
       capacity: 4096,
       entries: [],
     })),
+    unmarshal: vi.fn(async () => ({
+      decoded: 0,
+      rejected: 0,
+      malformed: 0,
+      lastReject: null,
+      lastRejectDetail: null,
+      lastRejectIndex: 0,
+      command: null,
+    })),
   };
 }
 

@@ -253,3 +253,34 @@ export interface ReplicationStatus {
   capacity: number;
   entries: ReplicaEntry[];
 }
+
+/** The command decoded from one confirmed journal line. */
+export interface DecodedCommand {
+  index: number;
+  kind: "ENTER" | "CANCEL";
+  symbol: string | null;
+  side: Side | null;
+  type: OrderType | null;
+  timeInForce: TimeInForce | null;
+  price: string | null;
+  priceTicks: number | null;
+  quantity: number | null;
+  clientOrderId: string | null;
+  accountId: string | null;
+  cancelOrderId: number | null;
+  line: string;
+}
+
+/**
+ * The unmarshall cursor. `command` is the last line that agreed with the object
+ * on the ring. A later rejection leaves that command in place.
+ */
+export interface UnmarshalStatus {
+  decoded: number;
+  rejected: number;
+  malformed: number;
+  lastReject: string | null;
+  lastRejectDetail: string | null;
+  lastRejectIndex: number;
+  command: DecodedCommand | null;
+}

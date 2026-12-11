@@ -184,6 +184,29 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
         },
       ],
     })),
+    unmarshal: vi.fn(async () => ({
+      decoded: 1,
+      rejected: 0,
+      malformed: 0,
+      lastReject: null,
+      lastRejectDetail: null,
+      lastRejectIndex: 0,
+      command: {
+        index: 1,
+        kind: "ENTER" as const,
+        symbol: "BTC-USD",
+        side: "BUY" as const,
+        type: "LIMIT" as const,
+        timeInForce: "GTC" as const,
+        price: "99.00",
+        priceTicks: 9900,
+        quantity: 2,
+        clientOrderId: "desk",
+        accountId: "DESK",
+        cancelOrderId: null,
+        line: "ENTER 7:BTC-USD BUY LIMIT GTC 9900 2 4:desk 4:DESK",
+      },
+    })),
     ...overrides,
   };
 }
@@ -211,6 +234,9 @@ describe("App", () => {
       "Replica 1 of 1 · chain abc12345 · in step",
     );
     expect(screen.getByRole("region", { name: "Replica" })).toHaveTextContent("Confirmed lines match the journal.");
+    expect(screen.getByRole("region", { name: "Replica" })).toHaveTextContent(
+      "Decoded #1 BUY 2 BTC-USD @ 99.00 LIMIT GTC · DESK · desk · matches this line",
+    );
   });
 
   it("keeps the book when the ring cannot be read", async () => {

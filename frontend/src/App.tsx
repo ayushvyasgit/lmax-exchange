@@ -17,6 +17,7 @@ import { useIngress } from "./useIngress";
 import { useJournal } from "./useJournal";
 import { useMarket } from "./useMarket";
 import { useReplica } from "./useReplica";
+import { useUnmarshal } from "./useUnmarshal";
 
 const EMPTY_TICKET: TicketValue = {
   side: "BUY",
@@ -62,6 +63,7 @@ export function App({
   const ingress = useIngress(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const journal = useJournal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const replica = useReplica(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
+  const decoded = useUnmarshal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const { book, trades, orders, positions, reports, health, reload } = useMarket(
     client,
     symbol,
@@ -174,7 +176,7 @@ export function App({
           <h1>
             LMAX <span>Exchange</span>
           </h1>
-          <p>Replicated price-time book</p>
+          <p>Decoded price-time book</p>
         </div>
         <nav className="symbols" aria-label="Symbols">
           {instruments.map((item) => (
@@ -210,8 +212,9 @@ export function App({
       />
       <ReplicaStrip
         status={replica.status}
-        error={replica.error}
+        error={replica.error ?? decoded.error}
         journal={journal.snapshot?.entries ?? []}
+        decoded={decoded.status}
       />
 
       <div className="workspace">

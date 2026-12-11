@@ -161,4 +161,33 @@ describe("createHttpClient", () => {
       entries: [{ line: "CANCEL 4" }],
     });
   });
+
+  it("reads the decoded command", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("http://exchange.test/api/v1/unmarshal");
+      return jsonResponse(200, {
+        decoded: 2,
+        rejected: 1,
+        malformed: 0,
+        lastReject: "PRICE",
+        lastRejectDetail: "price 1 does not match the command 2",
+        lastRejectIndex: 3,
+        command: {
+          index: 2,
+          kind: "ENTER",
+          symbol: "BTC-USD",
+          side: "BUY",
+          price: "100.00",
+          line: "ENTER 7:BTC-USD BUY LIMIT GTC 10000 1 4:desk 4:DESK",
+        },
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.unmarshal()).resolves.toMatchObject({
+      decoded: 2,
+      rejected: 1,
+      lastReject: "PRICE",
+      command: { index: 2, side: "BUY", price: "100.00" },
+    });
+  });
 });

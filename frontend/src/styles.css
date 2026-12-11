@@ -241,6 +241,15 @@ button { cursor: pointer; }
 
 .replica-bad { color: var(--sell); }
 
+.replica-decoded {
+  margin-top: 2px;
+  color: var(--text);
+}
+
+.replica-decoded.wait { color: var(--gold); }
+
+.replica-decoded.bad { color: var(--sell); }
+
 .ring-meter {
   display: grid;
   grid-auto-flow: column;

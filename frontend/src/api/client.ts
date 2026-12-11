@@ -9,6 +9,7 @@ import type {
   JournalSnapshot,
   PlaceOrderResponse,
   ReplicationStatus,
+  UnmarshalStatus,
   Position,
   ReplayReport,
   Trade,
@@ -45,6 +46,7 @@ export interface ExchangeApi {
   journal(limit?: number): Promise<JournalSnapshot>;
   replay(): Promise<ReplayReport>;
   replication(limit?: number): Promise<ReplicationStatus>;
+  unmarshal(): Promise<UnmarshalStatus>;
 }
 
 type FetchLike = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
@@ -111,6 +113,7 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
     journal: (limit = 16) => request(`/api/v1/journal?limit=${limit}`, undefined, [200]),
     replay: () => request("/api/v1/journal/replay", undefined, [200]),
     replication: (limit = 8) => request(`/api/v1/replication?limit=${limit}`, undefined, [200]),
+    unmarshal: () => request("/api/v1/unmarshal", undefined, [200]),
   };
 }
 

@@ -7,22 +7,33 @@ import {
   replicaDisagreements,
   replicaTone,
 } from "../lib/replica";
-import type { JournalEntry, ReplicationStatus } from "../types";
+import {
+  describeDecodeReject,
+  describeUnmarshal,
+  describeUnmarshalCounts,
+  unmarshalTone,
+} from "../lib/unmarshal";
+import type { JournalEntry, ReplicationStatus, UnmarshalStatus } from "../types";
 
 export function ReplicaStrip({
   status,
   error,
   journal,
+  decoded,
 }: {
   status: ReplicationStatus | null;
   error: string | null;
   journal: JournalEntry[];
+  decoded: UnmarshalStatus | null;
 }) {
   const headline = error && !status ? error : status ? describeReplica(status) : "Reading the replica…";
   const tone = status ? replicaTone(status) : "ok";
   const reject = status ? describeReject(status) : null;
   const diffs = status ? replicaDisagreements(status.entries, journal) : [];
   const newest = status?.entries[0] ?? null;
+  const decodedText = decoded ? describeUnmarshal(decoded, newest) : null;
+  const decodedClass = decoded ? unmarshalTone(decoded, newest) : "ok";
+  const decodeReject = decoded ? describeDecodeReject(decoded) : null;
 
   return (
     <section className="replica" aria-label="Replica">
@@ -40,6 +51,11 @@ export function ReplicaStrip({
         ) : (
           <p className="replica-empty">{status ? "No confirmed lines yet." : "The replica appears once it can be read."}</p>
         )}
+        {decodedText ? (
+          <p className={decodedClass === "ok" ? "replica-decoded" : `replica-decoded ${decodedClass}`}>{decodedText}</p>
+        ) : status ? (
+          <p className="replica-empty">Reading the decoded command…</p>
+        ) : null}
       </div>
       <div className="replica-side">
         {status ? (
@@ -61,6 +77,10 @@ export function ReplicaStrip({
               {describeReplicaLines(status, journal)}
             </p>
             {reject ? <p className="replica-bad">{reject}</p> : null}
+            {decoded ? (
+              <p className={decodedClass === "bad" ? "replica-bad" : undefined}>{describeUnmarshalCounts(decoded)}</p>
+            ) : null}
+            {decodeReject ? <p className={decodedClass === "bad" ? "replica-bad" : "replica-wait"}>{decodeReject}</p> : null}
           </>
         ) : null}
         {error && status ? <p className="replica-bad">{error}</p> : null}
