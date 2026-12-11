@@ -31,6 +31,9 @@ public final class IngressEvent {
     private long sequence = UNSET;
     private NewOrder order;
     private long orderId;
+    private boolean unmarshalled;
+    private NewOrder decodedOrder;
+    private long decodedCancelId;
     private Function<MatchingEngine, ?> action;
     private MatchResult match;
     private Object value;
@@ -43,6 +46,9 @@ public final class IngressEvent {
         this.kind = Kind.NONE;
         this.order = null;
         this.orderId = 0L;
+        this.unmarshalled = false;
+        this.decodedOrder = null;
+        this.decodedCancelId = 0L;
         this.action = null;
         this.match = null;
         this.value = null;
@@ -90,6 +96,35 @@ public final class IngressEvent {
 
     public long orderId() {
         return orderId;
+    }
+
+    /** The command decoded from the confirmed journal line. The book applies this, not {@link #order()}. */
+    public void installEnter(NewOrder order) {
+        this.unmarshalled = true;
+        this.decodedOrder = Objects.requireNonNull(order, "order");
+        this.decodedCancelId = 0L;
+    }
+
+    /** The cancel id decoded from the confirmed journal line. */
+    public void installCancel(long orderId) {
+        if (orderId <= 0) {
+            throw new IllegalArgumentException("order id must be positive");
+        }
+        this.unmarshalled = true;
+        this.decodedOrder = null;
+        this.decodedCancelId = orderId;
+    }
+
+    public boolean unmarshalled() {
+        return unmarshalled;
+    }
+
+    public NewOrder decodedOrder() {
+        return decodedOrder;
+    }
+
+    public long decodedCancelId() {
+        return decodedCancelId;
     }
 
     public Function<MatchingEngine, ?> action() {

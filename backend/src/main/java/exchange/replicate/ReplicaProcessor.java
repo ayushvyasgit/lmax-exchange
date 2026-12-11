@@ -63,6 +63,9 @@ public final class ReplicaProcessor implements Runnable {
     private boolean decide(ReplicaRing.Delivery delivery) {
         ReplicaFrame frame = delivery.frame();
         long ticket = delivery.sequence();
+        if (frame.release()) {
+            return release(ticket, frame);
+        }
         try {
             pause.onFrame(frame);
         } catch (ReplicaRejectException ex) {
@@ -79,6 +82,16 @@ public final class ReplicaProcessor implements Runnable {
         } catch (ReplicaRejectException ex) {
             verdict.reject(ticket, frame.index(), ex.reason(), ex.getMessage());
             return true;
+        } catch (RuntimeException ex) {
+            return fault(ticket, frame, ex);
+        }
+        verdict.accept(ticket, frame);
+        return true;
+    }
+
+    private boolean release(long ticket, ReplicaFrame frame) {
+        try {
+            log.release(frame.index());
         } catch (RuntimeException ex) {
             return fault(ticket, frame, ex);
         }

@@ -21,6 +21,9 @@ import exchange.journal.ReplayReport;
 import exchange.replicate.ReplicationStage;
 import exchange.replicate.ReplicationStatus;
 import exchange.replicate.Replicator;
+import exchange.unmarshal.UnmarshalStatus;
+import exchange.unmarshal.UnmarshalTracker;
+import exchange.unmarshal.UnmarshallStage;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -35,9 +38,10 @@ import java.util.function.Function;
  * HTTP threads claim a preallocated {@link IngressEvent}, publish it, and block on that slot
  * until the business-logic thread has written the {@link MatchResult}. The book has no locks.
  * The journal stores the command line, then the replica thread recomputes its checksum.
- * The match runs only after that ack. A refusal drops the open record, so the book does not
- * change. The outcome is sealed before the slot is marked ready. A command running on the
- * processor must not call back into the gateway.
+ * The business-logic thread decodes that confirmed line and applies the decoded command.
+ * A disagreement drops the open record and the replica's copy, so the book does not change.
+ * A replica refusal drops the open record before the decode. The outcome is sealed before
+ * the slot is marked ready. A command running on the processor must not call back into the gateway.
  */
 public final class EngineGateway implements AutoCloseable {
     public static final String WAIT_STRATEGY = "blocking";
@@ -48,6 +52,7 @@ public final class EngineGateway implements AutoCloseable {
     private final IngressProcessor processor;
     private final Journal journal;
     private final Replicator replicator;
+    private final UnmarshalTracker unmarshalTracker;
     private final InstrumentRegistry instruments;
     private final AccountRegistry accounts;
     private final AtomicBoolean open = new AtomicBoolean(true);
@@ -70,17 +75,37 @@ public final class EngineGateway implements AutoCloseable {
             List<IngressHandler> aheadOfMatch,
             Replicator replicator
     ) {
+        this(engine, capacity, aheadOfMatch, List.of(), replicator);
+    }
+
+    /**
+     * {@code afterConfirm} runs after the replica has acked the line and before that line is
+     * decoded. A handler that rewrites the claimed object makes the bytes disagree. The book
+     * then does not change. The handlers must not call back into this gateway.
+     */
+    public EngineGateway(
+            MatchingEngine engine,
+            int capacity,
+            List<IngressHandler> aheadOfMatch,
+            List<IngressHandler> afterConfirm,
+            Replicator replicator
+    ) {
         Objects.requireNonNull(engine, "engine");
         this.replicator = Objects.requireNonNull(replicator, "replicator");
+        List<IngressHandler> between = List.copyOf(afterConfirm);
         this.instruments = new InstrumentRegistry(engine.instruments());
         this.accounts = new AccountRegistry(engine.accounts());
         this.journal = new Journal();
+        this.unmarshalTracker = new UnmarshalTracker();
         JournalStage stage = new JournalStage(journal);
         ReplicationStage replication = new ReplicationStage(journal, replicator);
-        List<IngressHandler> ahead = new ArrayList<>(aheadOfMatch.size() + 2);
+        UnmarshallStage unmarshall = new UnmarshallStage(journal, replicator, unmarshalTracker);
+        List<IngressHandler> ahead = new ArrayList<>(aheadOfMatch.size() + between.size() + 3);
         ahead.addAll(aheadOfMatch);
         ahead.add(stage);
         ahead.add(replication);
+        ahead.addAll(between);
+        ahead.add(unmarshall);
         this.tracker = new IngressTracker();
         BlockingWaitStrategy waitStrategy = new BlockingWaitStrategy();
         Sequence consumerSequence = new Sequence(Sequence.INITIAL);
@@ -150,6 +175,11 @@ public final class EngineGateway implements AutoCloseable {
     /** A read of the replica cursor. This does not enter the input ring. */
     public ReplicationStatus replicationStatus() {
         return replicator.status(journal.snapshot());
+    }
+
+    /** The last decoded command and the reject counters. This does not enter the input ring. */
+    public UnmarshalStatus unmarshalStatus() {
+        return unmarshalTracker.snapshot();
     }
 
     public List<Instrument> instruments() {

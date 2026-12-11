@@ -52,6 +52,17 @@ public final class Replicator implements AutoCloseable {
         replicate(ReplicaFrame.copy(record));
     }
 
+    /**
+     * Forgets a line the replica has just confirmed. The business-logic thread calls this
+     * when the decoded command disagrees with the object on the ring, and waits for the ack.
+     */
+    public void release(long index) {
+        if (index <= 0) {
+            throw new IllegalArgumentException("index must be positive");
+        }
+        replicate(ReplicaFrame.release(index));
+    }
+
     public void replicate(ReplicaFrame frame) {
         Objects.requireNonNull(frame, "frame");
         if (!started.get() || !open.get()) {

@@ -19,6 +19,8 @@ public final class ReplicaLog {
     private final int capacity;
     private final ReplicaRecord[] retained;
     private long confirmed;
+    /** Oldest index still stored. Zero when the window is empty, even if {@code confirmed} is not. */
+    private long floor;
     private int chain = JournalChain.GENESIS;
     private long bytes;
     private long rejected;
@@ -108,6 +110,35 @@ public final class ReplicaLog {
         chain = frame.chain();
         confirmed = frame.index();
         bytes += size;
+        floor = confirmed > capacity ? confirmed - capacity + 1 : 1;
+        publish();
+    }
+
+    /**
+     * Drops the newest confirmed line and restores the chain to the link before it.
+     * The replica thread calls this when the decoded command disagrees with the object
+     * on the ring, so a line the book did not apply does not stay confirmed.
+     * An older index, or an empty log, is left untouched.
+     */
+    public void release(long index) {
+        if (index != confirmed || confirmed == 0) {
+            throw new IllegalStateException("cannot release index " + index + " at cursor " + confirmed);
+        }
+        ReplicaRecord record = retained[slot(index)];
+        if (record == null || record.index() != index) {
+            throw new IllegalStateException("replica slot " + index + " is missing");
+        }
+        long nextBytes = bytes - record.bytes();
+        if (nextBytes < 0) {
+            throw new IllegalStateException("replica byte count would be negative");
+        }
+        retained[slot(index)] = null;
+        chain = record.previousChain();
+        bytes = nextBytes;
+        confirmed = index - 1;
+        if (confirmed == 0) {
+            floor = 0;
+        }
         publish();
     }
 
@@ -124,8 +155,18 @@ public final class ReplicaLog {
     }
 
     private void publish() {
-        int kept = (int) Math.min(confirmed, capacity);
-        long first = kept == 0 ? 1 : confirmed - kept + 1;
+        int kept;
+        long first;
+        if (confirmed == 0 || floor <= 0 || floor > confirmed) {
+            kept = 0;
+            first = 1;
+        } else {
+            kept = (int) (confirmed - floor + 1);
+            if (kept > capacity) {
+                throw new IllegalStateException("replica window exceeds capacity");
+            }
+            first = floor;
+        }
         ReplicaRecord[] view = new ReplicaRecord[kept];
         for (int i = 0; i < kept; i++) {
             long index = first + i;
@@ -153,7 +194,10 @@ public final class ReplicaLog {
 
     private boolean holds(ReplicaRecord[] view) {
         if (view.length == 0) {
-            return confirmed == 0 && chain == JournalChain.GENESIS;
+            if (confirmed == 0) {
+                return chain == JournalChain.GENESIS;
+            }
+            return true;
         }
         if (confirmed == view.length && view[0].previousChain() != JournalChain.GENESIS) {
             return false;

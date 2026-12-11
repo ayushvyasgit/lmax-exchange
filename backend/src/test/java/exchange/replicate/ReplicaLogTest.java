@@ -16,6 +16,7 @@ import java.util.List;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -212,6 +213,118 @@ class ReplicaLogTest {
         log.confirm(ReplicaFrame.copy(newest(left)));
         assertTrue(log.snapshot().linesMatch(left.snapshot()));
         assertFalse(log.snapshot().linesMatch(right.snapshot()));
+    }
+
+    @Test
+    void releasingTheNewestLineRestoresThePreviousChain() {
+        Journal journal = new Journal();
+        journal.append(enter(1L, "one"), 1L);
+        JournalRecord first = newest(journal);
+        journal.seal(JournalOutcome.applied(1L, "NEW", 1L, List.of(), null, "BTC-USD"));
+        journal.append(enter(2L, "two"), 2L);
+        JournalRecord second = newest(journal);
+
+        ReplicaLog log = new ReplicaLog(4);
+        log.confirm(ReplicaFrame.copy(first));
+        log.confirm(ReplicaFrame.copy(second));
+        long before = log.snapshot().bytes();
+        log.release(2L);
+
+        ReplicaLog.Snapshot snapshot = log.snapshot();
+        assertEquals(1L, snapshot.confirmed());
+        assertEquals(1, snapshot.retained());
+        assertEquals(0L, snapshot.dropped());
+        assertEquals(first.chain(), snapshot.chain());
+        assertEquals(first.line(), snapshot.entries().get(0).line());
+        assertEquals(first.previousChain(), snapshot.entries().get(0).previousChain());
+        assertEquals(before - second.line().getBytes(StandardCharsets.UTF_8).length, snapshot.bytes());
+        assertEquals(0L, snapshot.rejected());
+        assertTrue(snapshot.chainValid());
+        journal.abandon();
+        assertTrue(snapshot.linesMatch(journal.snapshot()));
+
+        log.confirm(ReplicaFrame.copy(second));
+        assertEquals(2L, log.snapshot().confirmed());
+        assertEquals(second.chain(), log.snapshot().chain());
+        assertTrue(log.snapshot().chainValid());
+    }
+
+    @Test
+    void releasingTheOnlyLineReturnsToGenesis() {
+        Journal journal = new Journal();
+        journal.append(enter(1L, "only"), 1L);
+        ReplicaLog log = new ReplicaLog();
+        log.confirm(ReplicaFrame.copy(newest(journal)));
+        log.release(1L);
+
+        ReplicaLog.Snapshot snapshot = log.snapshot();
+        assertEquals(0L, snapshot.confirmed());
+        assertEquals(0, snapshot.retained());
+        assertEquals(0L, snapshot.bytes());
+        assertEquals(JournalChain.GENESIS, snapshot.chain());
+        assertTrue(snapshot.entries().isEmpty());
+        assertTrue(snapshot.chainValid());
+        assertTrue(snapshot.linesMatch(new Journal().snapshot()));
+        assertThrows(IllegalStateException.class, () -> log.release(1L));
+        assertEquals(0L, log.snapshot().confirmed());
+    }
+
+    @Test
+    void aReleaseOfAnOlderIndexLeavesTheCursor() {
+        Journal journal = new Journal();
+        journal.append(enter(1L, "one"), 1L);
+        JournalRecord first = newest(journal);
+        journal.seal(JournalOutcome.applied(1L, "NEW", 1L, List.of(), null, "BTC-USD"));
+        journal.append(enter(2L, "two"), 2L);
+        ReplicaLog log = new ReplicaLog();
+        log.confirm(ReplicaFrame.copy(first));
+        log.confirm(ReplicaFrame.copy(newest(journal)));
+        ReplicaLog.Snapshot before = log.snapshot();
+
+        assertThrows(IllegalStateException.class, () -> log.release(1L));
+        assertThrows(IllegalStateException.class, () -> log.release(3L));
+        assertThrows(IllegalStateException.class, () -> new ReplicaLog().release(1L));
+
+        assertEquals(before.confirmed(), log.snapshot().confirmed());
+        assertEquals(before.chain(), log.snapshot().chain());
+        assertEquals(before.bytes(), log.snapshot().bytes());
+        assertEquals(before.entries(), log.snapshot().entries());
+        assertTrue(log.snapshot().chainValid());
+    }
+
+    @Test
+    void releasingAWrappedCursorKeepsTheOlderRetainedLine() {
+        Journal journal = new Journal();
+        JournalRecord[] records = new JournalRecord[3];
+        for (int i = 1; i <= 3; i++) {
+            if (journal.snapshot().pending() > 0) {
+                journal.seal(JournalOutcome.applied(i - 1L, "NEW", i - 1L, List.of(), null, "BTC-USD"));
+            }
+            journal.append(enter(i, "id-" + i), i);
+            records[i - 1] = newest(journal);
+        }
+        ReplicaLog log = new ReplicaLog(2);
+        for (JournalRecord record : records) {
+            log.confirm(ReplicaFrame.copy(record));
+        }
+        assertEquals(2, log.snapshot().retained());
+        assertEquals(2L, log.snapshot().entries().get(0).index());
+        int droppedBytes = records[0].line().getBytes(StandardCharsets.UTF_8).length;
+        int newestBytes = records[2].line().getBytes(StandardCharsets.UTF_8).length;
+
+        log.release(3L);
+
+        ReplicaLog.Snapshot snapshot = log.snapshot();
+        assertEquals(2L, snapshot.confirmed());
+        assertEquals(1, snapshot.retained());
+        assertEquals(1L, snapshot.dropped());
+        assertEquals(2L, snapshot.entries().get(0).index());
+        assertEquals(records[1].line(), snapshot.entries().get(0).line());
+        assertEquals(records[1].chain(), snapshot.chain());
+        assertEquals(droppedBytes + records[1].line().getBytes(StandardCharsets.UTF_8).length, snapshot.bytes());
+        assertTrue(snapshot.bytes() > snapshot.entries().get(0).bytes());
+        assertNotEquals(newestBytes, snapshot.bytes());
+        assertTrue(snapshot.chainValid());
     }
 
     @Test
