@@ -69,8 +69,11 @@ public final class OutputProcessor implements Runnable {
             } catch (AlertException alert) {
                 return;
             } catch (InterruptedException interrupted) {
-                Thread.currentThread().interrupt();
-                return;
+                if (!barrier.isRunning()) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+                continue;
             }
             if (available < nextSequence) {
                 if (!barrier.isRunning() && caughtUp(nextSequence)) {

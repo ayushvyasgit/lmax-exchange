@@ -217,6 +217,32 @@ class OutputDisruptorTest {
         assertEquals(3L, output.status().processed());
     }
 
+    @Test
+    @Timeout(5)
+    void aStrayInterruptDoesNotDropTheNextPublication() {
+        AtomicInteger seen = new AtomicInteger();
+        OutputDisruptor output = new OutputDisruptor(event -> {
+            if (seen.incrementAndGet() == 1) {
+                Thread.currentThread().interrupt();
+            }
+            return 1;
+        }, 8);
+        try {
+            MatchingEngine engine = MatchingEngine.withDefaults();
+            engine.setMarketListener(output);
+            engine.submit(order(Side.BUY, 1, "first", "DESK"));
+            output.awaitIdle(2, TimeUnit.SECONDS);
+            engine.submit(order(Side.SELL, 1, "second", "DESK"));
+            output.awaitIdle(2, TimeUnit.SECONDS);
+            assertEquals(2, seen.get());
+            assertEquals(2L, output.status().processed());
+            assertEquals(2L, output.status().markets());
+            assertTrue(output.status().running());
+        } finally {
+            output.close();
+        }
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(3, TimeUnit.SECONDS)) {
