@@ -21,6 +21,7 @@ import exchange.engine.EngineGateway;
 import exchange.engine.MatchResult;
 import exchange.engine.MatchingEngine;
 import exchange.engine.MatchingException;
+import exchange.output.OutputStatus;
 import exchange.replicate.ReplicationException;
 import exchange.unmarshal.UnmarshalException;
 
@@ -34,6 +35,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 /**
  * REST ingress for the matching engine. The JDK server is multi-threaded.
@@ -48,30 +50,54 @@ public final class ExchangeHttpServer implements AutoCloseable {
     private final HttpServer server;
     private final EngineGateway gateway;
     private final boolean ownsGateway;
+    private final Supplier<OutputStatus> output;
     private final ViewMapper views = new ViewMapper();
 
     public static ExchangeHttpServer start(int port) throws IOException {
-        return start(port, EngineGateway.create(), true);
+        return start(port, EngineGateway.create(), true, null);
     }
 
     public static ExchangeHttpServer start(int port, EngineGateway gateway) throws IOException {
-        return start(port, gateway, true);
+        return start(port, gateway, true, null);
     }
 
     /** The caller owns the gateway and will close it after this server stops. */
     public static ExchangeHttpServer startShared(int port, EngineGateway gateway) throws IOException {
-        return start(port, gateway, false);
+        return start(port, gateway, false, null);
     }
 
-    private static ExchangeHttpServer start(int port, EngineGateway gateway, boolean ownsGateway) throws IOException {
-        ExchangeHttpServer http = new ExchangeHttpServer(port, gateway, ownsGateway);
+    /**
+     * The output cursor is read without entering the input ring. A null supplier means this
+     * process has no output ring, and {@code GET /api/v1/output} answers 404.
+     */
+    public static ExchangeHttpServer startShared(
+            int port,
+            EngineGateway gateway,
+            Supplier<OutputStatus> output
+    ) throws IOException {
+        return start(port, gateway, false, output);
+    }
+
+    private static ExchangeHttpServer start(
+            int port,
+            EngineGateway gateway,
+            boolean ownsGateway,
+            Supplier<OutputStatus> output
+    ) throws IOException {
+        ExchangeHttpServer http = new ExchangeHttpServer(port, gateway, ownsGateway, output);
         http.server.start();
         return http;
     }
 
-    private ExchangeHttpServer(int port, EngineGateway gateway, boolean ownsGateway) throws IOException {
+    private ExchangeHttpServer(
+            int port,
+            EngineGateway gateway,
+            boolean ownsGateway,
+            Supplier<OutputStatus> output
+    ) throws IOException {
         this.gateway = gateway;
         this.ownsGateway = ownsGateway;
+        this.output = output;
         this.server = HttpServer.create(new InetSocketAddress(port), 0);
         this.server.createContext("/", this::handle);
     }
@@ -119,6 +145,14 @@ public final class ExchangeHttpServer implements AutoCloseable {
                     return;
                 }
                 ingress(exchange);
+                return;
+            }
+            if ("/api/v1/output".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                output(exchange);
                 return;
             }
             if ("/api/v1/replication".equals(path)) {
@@ -252,6 +286,15 @@ public final class ExchangeHttpServer implements AutoCloseable {
 
     private void ingress(HttpExchange exchange) throws IOException {
         writeJson(exchange, 200, gateway.status());
+    }
+
+    private void output(HttpExchange exchange) throws IOException {
+        Supplier<OutputStatus> cursor = this.output;
+        if (cursor == null) {
+            writeError(exchange, 404, "NOT_FOUND", "output ring is not attached");
+            return;
+        }
+        writeJson(exchange, 200, cursor.get());
     }
 
     private void replication(HttpExchange exchange) throws IOException {

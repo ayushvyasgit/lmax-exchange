@@ -24,7 +24,7 @@ public final class ExchangeRuntime implements AutoCloseable {
         EngineGateway gateway = new EngineGateway(engine);
         ExchangeHttpServer http = null;
         try {
-            http = ExchangeHttpServer.startShared(httpPort, gateway);
+            http = ExchangeHttpServer.startShared(httpPort, gateway, hub::status);
             MarketSocketServer market = MarketSocketServer.start(wsPort, gateway, hub);
             return new ExchangeRuntime(gateway, http, market, hub);
         } catch (IOException | RuntimeException ex) {
