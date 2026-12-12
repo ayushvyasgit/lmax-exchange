@@ -129,8 +129,11 @@ public final class ViewMapper {
     }
 
     public PositionDto position(Position position, Instrument instrument, DepthSnapshot depth, Long lastTradeTicks) {
-        Long mark = Mark.price(depth, lastTradeTicks);
-        Long unrealized = Mark.unrealized(position, mark);
+        return position(position, instrument, Mark.price(depth, lastTradeTicks));
+    }
+
+    public PositionDto position(Position position, Instrument instrument, Long markTicks) {
+        Long unrealized = Mark.unrealized(position, markTicks);
         return new PositionDto(
                 position.accountId(),
                 position.symbol(),
@@ -140,7 +143,7 @@ public final class ViewMapper {
                 Price.format(position.openCostTicks(), instrument.priceScale()),
                 Price.formatSigned(position.realizedPnlTicks(), instrument.priceScale()),
                 unrealized == null ? null : Price.formatSigned(unrealized, instrument.priceScale()),
-                mark == null ? null : Price.format(mark, instrument.priceScale()),
+                markTicks == null ? null : Price.format(markTicks, instrument.priceScale()),
                 position.buyQuantity(),
                 position.sellQuantity(),
                 position.tradeCount(),

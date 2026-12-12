@@ -26,6 +26,7 @@ public final class MarketSession {
     private static final int QUEUE_CAPACITY = 256;
     private static final byte[] HEADER_END = {'\r', '\n', '\r', '\n'};
 
+    private final long id;
     private final Socket socket;
     private final MarketDataHub hub;
     private final InputStream in;
@@ -38,6 +39,7 @@ public final class MarketSession {
     private volatile boolean upgraded;
 
     public MarketSession(Socket socket, MarketDataHub hub, int id) throws IOException {
+        this.id = id;
         this.socket = socket;
         this.hub = hub;
         this.in = socket.getInputStream();
@@ -50,6 +52,10 @@ public final class MarketSession {
 
     public void start() {
         reader.start();
+    }
+
+    public long id() {
+        return id;
     }
 
     public void arm(Subscription subscription) {

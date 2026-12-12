@@ -1,68 +1,71 @@
 package exchange.api.ws;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import exchange.api.Json;
 import exchange.api.ViewMapper;
+import exchange.api.dto.PositionDto;
 import exchange.domain.DepthSnapshot;
 import exchange.domain.ExecutionReport;
 import exchange.domain.Instrument;
-import exchange.domain.Position;
 import exchange.domain.Trade;
-import exchange.engine.MarketUpdate;
-import exchange.engine.MatchingEngine;
+import exchange.output.MarketPublication;
+import exchange.output.QuotedPosition;
+import exchange.output.SnapshotPublication;
 
 import java.util.ArrayList;
 import java.util.List;
 
-/** JSON text for the market socket. Field names match the REST views. */
+/**
+ * JSON text for the market socket. The publications are already copied off the
+ * book, so this class does not read the engine. Field names match the REST views.
+ */
 public final class MarketEncoder {
     private final ObjectMapper json = Json.mapper();
     private final ViewMapper views = new ViewMapper();
 
-    public String snapshot(MatchingEngine engine, String symbol, String account, int depth, int trades) {
-        Instrument instrument = engine.requireInstrument(symbol);
-        String accountId = account == null || account.isBlank() ? null : engine.requireAccount(account).id();
+    public String snapshot(SnapshotPublication image) {
+        Instrument instrument = image.instrument();
         ObjectNode node = json.createObjectNode();
         node.put("type", "snapshot");
         node.put("symbol", instrument.symbol());
-        if (accountId == null) {
+        if (image.account() == null) {
             node.putNull("account");
         } else {
-            node.put("account", accountId);
+            node.put("account", image.account());
         }
-        node.set("book", json.valueToTree(views.depth(engine.depth(instrument.symbol(), depth), instrument)));
-        node.set("trades", json.valueToTree(engine.trades(instrument.symbol(), trades).stream()
+        node.set("book", json.valueToTree(views.depth(image.book(), instrument)));
+        node.set("trades", json.valueToTree(image.trades().stream()
                 .map(trade -> views.trade(trade, instrument))
                 .toList()));
-        node.set("orders", json.valueToTree(engine.orders(instrument.symbol(), true, accountId).stream()
+        node.set("orders", json.valueToTree(image.orders().stream()
                 .map(order -> views.order(order, instrument))
                 .toList()));
-        List<Position> positions = accountId == null ? engine.allPositions() : engine.positions(accountId);
-        node.set("positions", json.valueToTree(positions.stream().map(position -> position(engine, position)).toList()));
-        node.set("reports", json.valueToTree(engine.reports(instrument.symbol(), accountId, 20).stream()
-                .map(report -> views.report(report, engine.requireInstrument(report.symbol())))
+        node.set("positions", json.valueToTree(image.positions().stream().map(this::position).toList()));
+        node.set("reports", json.valueToTree(image.reports().stream()
+                .map(report -> views.report(report, instrumentFor(instrument, report.symbol())))
                 .toList()));
         return write(node);
     }
 
-    public List<String> incremental(MatchingEngine engine, Subscription view, MarketUpdate update) {
+    public List<String> incremental(Subscription view, MarketPublication update) {
         List<String> messages = new ArrayList<>();
         if (view.symbol().equals(update.symbol())) {
-            Instrument instrument = engine.requireInstrument(update.symbol());
+            Instrument instrument = update.instrument();
             messages.add(book(instrument, trim(update.depth(), view.depth())));
             for (Trade trade : update.trades()) {
                 messages.add(trade(instrument, trade));
             }
             for (ExecutionReport report : update.reports()) {
                 if (view.account() == null || view.account().equals(report.accountId())) {
-                    messages.add(execution(engine.requireInstrument(report.symbol()), report));
+                    messages.add(execution(instrumentFor(instrument, report.symbol()), report));
                 }
             }
         }
-        for (Position position : update.positions()) {
-            if (view.account() == null || view.account().equals(position.accountId())) {
-                messages.add(positionMessage(engine, position));
+        for (QuotedPosition position : update.positions()) {
+            if (view.account() == null || view.account().equals(position.position().accountId())) {
+                messages.add(positionMessage(position));
             }
         }
         return messages;
@@ -108,17 +111,22 @@ public final class MarketEncoder {
         return write(node);
     }
 
-    private String positionMessage(MatchingEngine engine, Position position) {
+    private String positionMessage(QuotedPosition position) {
         ObjectNode node = json.createObjectNode();
         node.put("type", "position");
-        node.set("position", json.valueToTree(position(engine, position)));
+        node.set("position", json.valueToTree(position(position)));
         return write(node);
     }
 
-    private exchange.api.dto.PositionDto position(MatchingEngine engine, Position position) {
-        Instrument instrument = engine.requireInstrument(position.symbol());
-        Long last = engine.trades(position.symbol(), 1).stream().findFirst().map(Trade::priceTicks).orElse(null);
-        return views.position(position, instrument, engine.depth(position.symbol(), 1), last);
+    private PositionDto position(QuotedPosition quoted) {
+        return views.position(quoted.position(), quoted.instrument(), quoted.markTicks());
+    }
+
+    private static Instrument instrumentFor(Instrument book, String symbol) {
+        if (!book.symbol().equals(symbol)) {
+            throw new IllegalArgumentException("report symbol " + symbol + " is not " + book.symbol());
+        }
+        return book;
     }
 
     private static DepthSnapshot trim(DepthSnapshot depth, int levels) {
@@ -133,7 +141,7 @@ public final class MarketEncoder {
     private String write(ObjectNode node) {
         try {
             return json.writeValueAsString(node);
-        } catch (com.fasterxml.jackson.core.JsonProcessingException ex) {
+        } catch (JsonProcessingException ex) {
             throw new IllegalStateException(ex);
         }
     }

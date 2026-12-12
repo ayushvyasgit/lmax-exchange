@@ -15,21 +15,38 @@ public final class ExchangeRuntime implements AutoCloseable {
     private final EngineGateway gateway;
     private final ExchangeHttpServer http;
     private final MarketSocketServer market;
+    private final MarketDataHub hub;
 
     public static ExchangeRuntime start(int httpPort, int wsPort) throws IOException {
         MatchingEngine engine = MatchingEngine.withDefaults();
         MarketDataHub hub = new MarketDataHub();
-        engine.setMarketListener(hub);
+        engine.setMarketListener(hub.listener());
         EngineGateway gateway = new EngineGateway(engine);
-        ExchangeHttpServer http = ExchangeHttpServer.startShared(httpPort, gateway);
-        MarketSocketServer market = MarketSocketServer.start(wsPort, gateway, hub);
-        return new ExchangeRuntime(gateway, http, market);
+        ExchangeHttpServer http = null;
+        try {
+            http = ExchangeHttpServer.startShared(httpPort, gateway);
+            MarketSocketServer market = MarketSocketServer.start(wsPort, gateway, hub);
+            return new ExchangeRuntime(gateway, http, market, hub);
+        } catch (IOException | RuntimeException ex) {
+            if (http != null) {
+                http.close();
+            }
+            gateway.close();
+            hub.close();
+            throw ex;
+        }
     }
 
-    private ExchangeRuntime(EngineGateway gateway, ExchangeHttpServer http, MarketSocketServer market) {
+    private ExchangeRuntime(
+            EngineGateway gateway,
+            ExchangeHttpServer http,
+            MarketSocketServer market,
+            MarketDataHub hub
+    ) {
         this.gateway = gateway;
         this.http = http;
         this.market = market;
+        this.hub = hub;
     }
 
     public int httpPort() {
@@ -45,5 +62,6 @@ public final class ExchangeRuntime implements AutoCloseable {
         market.close();
         http.close();
         gateway.close();
+        hub.close();
     }
 }
