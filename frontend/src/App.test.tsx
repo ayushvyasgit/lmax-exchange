@@ -107,6 +107,30 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
       waitStrategy: "blocking",
       occupancy: "........",
     })),
+    output: vi.fn(async () => ({
+      capacity: 8,
+      claimCursor: 4,
+      publishedCursor: 4,
+      consumerSequence: 4,
+      behind: 0,
+      free: 8,
+      published: 4,
+      processed: 4,
+      markets: 3,
+      snapshots: 1,
+      unsubscribes: 0,
+      messages: 6,
+      faults: 0,
+      backpressure: 0,
+      lastKind: "MARKET",
+      lastSymbol: "BTC-USD",
+      lastEngineSequence: 4,
+      lastTrades: 1,
+      lastReports: 2,
+      running: true,
+      waitStrategy: "blocking",
+      occupancy: "..#.....",
+    })),
     journal: vi.fn(async () => ({
       capacity: 4096,
       appended: 1,
@@ -227,6 +251,10 @@ describe("App", () => {
       "ENTER BTC-USD #4 NEW · seq 3",
     );
     expect(screen.getByText(/claim 2 · published 2 · consumer 2/)).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Output ring" })).toHaveTextContent(
+      "MARKET BTC-USD · seq 4 · 1 trade · 2 reports",
+    );
+    expect(screen.getByRole("region", { name: "Output ring" })).toHaveTextContent("Messages 6");
     expect(await screen.findByRole("region", { name: "Journal" })).toHaveTextContent(
       "ENTER BUY 2 @ 99.00 BTC-USD DESK (desk)",
     );
@@ -248,6 +276,18 @@ describe("App", () => {
     render(<App client={api} pollMs={0} />);
     expect(await screen.findByRole("button", { name: /Lift 101.00/ })).toBeInTheDocument();
     expect(await screen.findByText("ring offline")).toBeInTheDocument();
+  });
+
+  it("keeps the book when the output ring cannot be read", async () => {
+    const api = client({
+      output: vi.fn(async () => {
+        throw new Error("output offline");
+      }),
+    });
+    render(<App client={api} pollMs={0} />);
+    expect(await screen.findByRole("button", { name: /Lift 101.00/ })).toBeInTheDocument();
+    expect(await screen.findByRole("region", { name: "Output ring" })).toHaveTextContent("output offline");
+    expect(screen.getByRole("region", { name: "Input ring" })).toHaveTextContent("ENTER BTC-USD #4 NEW · seq 3");
   });
 
   it("sends the ticket and cancels a working order", async () => {

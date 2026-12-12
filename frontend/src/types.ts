@@ -161,6 +161,32 @@ export interface IngressStatus {
   occupancy: string;
 }
 
+/** A sample of the output ring. The marshaller is the consumer. Messages are texts handed to sockets. */
+export interface OutputStatus {
+  capacity: number;
+  claimCursor: number;
+  publishedCursor: number;
+  consumerSequence: number;
+  behind: number;
+  free: number;
+  published: number;
+  processed: number;
+  markets: number;
+  snapshots: number;
+  unsubscribes: number;
+  messages: number;
+  faults: number;
+  backpressure: number;
+  lastKind: string;
+  lastSymbol: string;
+  lastEngineSequence: number;
+  lastTrades: number;
+  lastReports: number;
+  running: boolean;
+  waitStrategy: string;
+  occupancy: string;
+}
+
 export interface JournalEntry {
   index: number;
   ringSequence: number;

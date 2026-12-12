@@ -190,4 +190,37 @@ describe("createHttpClient", () => {
       command: { index: 2, side: "BUY", price: "100.00" },
     });
   });
+
+  it("reads the output ring cursors", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
+      expect(String(input)).toBe("http://exchange.test/api/v1/output");
+      return jsonResponse(200, {
+        capacity: 1024,
+        claimCursor: 4,
+        publishedCursor: 4,
+        consumerSequence: 3,
+        behind: 1,
+        free: 1023,
+        markets: 3,
+        snapshots: 1,
+        messages: 8,
+        lastKind: "MARKET",
+        lastSymbol: "BTC-USD",
+        lastEngineSequence: 6,
+        lastTrades: 1,
+        lastReports: 2,
+        running: true,
+        occupancy: "#...",
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.output()).resolves.toMatchObject({
+      capacity: 1024,
+      markets: 3,
+      messages: 8,
+      lastKind: "MARKET",
+      lastSymbol: "BTC-USD",
+      occupancy: "#...",
+    });
+  });
 });

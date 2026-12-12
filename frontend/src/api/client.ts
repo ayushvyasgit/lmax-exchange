@@ -7,6 +7,7 @@ import type {
   PlaceOrderRequest,
   IngressStatus,
   JournalSnapshot,
+  OutputStatus,
   PlaceOrderResponse,
   ReplicationStatus,
   UnmarshalStatus,
@@ -43,6 +44,7 @@ export interface ExchangeApi {
   place(order: PlaceOrderRequest): Promise<PlaceOrderResponse>;
   cancel(id: number): Promise<Order>;
   ingress(): Promise<IngressStatus>;
+  output(): Promise<OutputStatus>;
   journal(limit?: number): Promise<JournalSnapshot>;
   replay(): Promise<ReplayReport>;
   replication(limit?: number): Promise<ReplicationStatus>;
@@ -110,6 +112,7 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
       request("/api/v1/orders", { method: "POST", body: JSON.stringify(order) }, [201, 422]),
     cancel: (id) => request(`/api/v1/orders/${id}`, { method: "DELETE" }, [200]),
     ingress: () => request("/api/v1/ingress", undefined, [200]),
+    output: () => request("/api/v1/output", undefined, [200]),
     journal: (limit = 16) => request(`/api/v1/journal?limit=${limit}`, undefined, [200]),
     replay: () => request("/api/v1/journal/replay", undefined, [200]),
     replication: (limit = 8) => request(`/api/v1/replication?limit=${limit}`, undefined, [200]),

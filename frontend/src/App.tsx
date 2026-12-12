@@ -4,6 +4,7 @@ import { browserMarket, type MarketConnect } from "./api/stream";
 import { ExecBanner } from "./components/ExecBanner";
 import { Executions } from "./components/Executions";
 import { IngressStrip } from "./components/IngressStrip";
+import { OutputStrip } from "./components/OutputStrip";
 import { JournalStrip } from "./components/JournalStrip";
 import { ReplicaStrip } from "./components/ReplicaStrip";
 import { OrderBook } from "./components/OrderBook";
@@ -14,6 +15,7 @@ import { WorkingOrders } from "./components/WorkingOrders";
 import { sampleLiquidity } from "./lib/seed";
 import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side } from "./types";
 import { useIngress } from "./useIngress";
+import { useOutput } from "./useOutput";
 import { useJournal } from "./useJournal";
 import { useMarket } from "./useMarket";
 import { useReplica } from "./useReplica";
@@ -61,6 +63,7 @@ export function App({
   const [formError, setFormError] = useState<string | null>(null);
   const instrument = instruments.find((item) => item.symbol === symbol) ?? null;
   const ingress = useIngress(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
+  const output = useOutput(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const journal = useJournal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const replica = useReplica(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const decoded = useUnmarshal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
@@ -176,7 +179,7 @@ export function App({
           <h1>
             LMAX <span>Exchange</span>
           </h1>
-          <p>Decoded price-time book</p>
+          <p>Marshalled off the book</p>
         </div>
         <nav className="symbols" aria-label="Symbols">
           {instruments.map((item) => (
@@ -201,6 +204,7 @@ export function App({
         </div>
       </header>
       <IngressStrip status={ingress.status} error={ingress.error} />
+      <OutputStrip status={output.status} error={output.error} />
       <JournalStrip
         snapshot={journal.snapshot}
         error={journal.error}
