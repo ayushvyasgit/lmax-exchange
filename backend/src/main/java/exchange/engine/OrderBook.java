@@ -21,7 +21,8 @@ import java.util.TreeMap;
  * Asks are ordered best (lowest) first. The book does not assign ids; the engine does.
  */
 final class OrderBook {
-    static final int MAX_TRADES = 200;
+    /** Prints kept on the tape. Older prints fall off the front. A snapshot copies this window. */
+    public static final int MAX_TRADES = 200;
 
     private final Instrument instrument;
     private final NavigableMap<Long, PriceLevel> bids = new TreeMap<>(Comparator.reverseOrder());
@@ -31,6 +32,10 @@ final class OrderBook {
 
     OrderBook(Instrument instrument) {
         this.instrument = instrument;
+    }
+
+    String symbol() {
+        return instrument.symbol();
     }
 
     long sequence() {
@@ -49,6 +54,19 @@ final class OrderBook {
             throw new IllegalArgumentException("depth must be positive");
         }
         return new DepthSnapshot(instrument.symbol(), sequence, top(bids, levels), top(asks, levels));
+    }
+
+    /** Resting order ids, best price first on each side, oldest order first within a price. Bids, then asks. */
+    List<Long> restingIds() {
+        List<Long> ids = new ArrayList<>();
+        collect(bids, ids);
+        collect(asks, ids);
+        return List.copyOf(ids);
+    }
+
+    /** Oldest print first. {@link #recentTrades} is the same window, newest first. */
+    List<Trade> tradesOldestFirst() {
+        return List.copyOf(trades);
     }
 
     List<Trade> recentTrades(int limit) {
@@ -151,6 +169,12 @@ final class OrderBook {
             return levelPrice <= limit;
         }
         return levelPrice >= limit;
+    }
+
+    private static void collect(NavigableMap<Long, PriceLevel> book, List<Long> ids) {
+        for (PriceLevel level : book.values()) {
+            level.forEach(order -> ids.add(order.id()));
+        }
     }
 
     private static List<DepthLevel> top(NavigableMap<Long, PriceLevel> book, int levels) {

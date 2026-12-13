@@ -4,6 +4,7 @@ import exchange.domain.Order;
 
 import java.util.ArrayDeque;
 import java.util.Iterator;
+import java.util.function.Consumer;
 
 /** FIFO queue of resting orders at one price. The head is the next order to be filled. */
 final class PriceLevel {
@@ -25,6 +26,12 @@ final class PriceLevel {
 
     int orderCount() {
         return orders.size();
+    }
+
+    void forEach(Consumer<Order> action) {
+        for (Order order : orders) {
+            action.accept(order);
+        }
     }
 
     Order peek() {

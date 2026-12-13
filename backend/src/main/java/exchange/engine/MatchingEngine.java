@@ -18,6 +18,8 @@ import exchange.domain.PositionBook;
 import exchange.domain.RejectReason;
 import exchange.domain.TimeInForce;
 import exchange.domain.Trade;
+import exchange.snapshot.BookImage;
+import exchange.snapshot.SymbolBook;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -306,6 +308,26 @@ public final class MatchingEngine {
             return new DepthSnapshot(instrument.symbol(), 0, List.of(), List.of());
         }
         return book.depth(levels);
+    }
+
+    /**
+     * A copy of the book, the positions, and the id cursors.
+     * Call it from the business-logic thread. The lists are not live views of the book.
+     */
+    public BookImage image() {
+        List<Order> ordered = new ArrayList<>(orders.values());
+        ordered.sort(Comparator.comparingLong(Order::id));
+        List<SymbolBook> symbolBooks = new ArrayList<>();
+        for (OrderBook book : books.values()) {
+            symbolBooks.add(new SymbolBook(
+                    book.symbol(),
+                    book.sequence(),
+                    book.restingIds(),
+                    book.tradesOldestFirst()
+            ));
+        }
+        symbolBooks.sort(Comparator.comparing(SymbolBook::symbol));
+        return new BookImage(nextOrderId, nextTradeId, nextSequence, ordered, positionBook.all(), symbolBooks);
     }
 
     public List<Trade> trades(String symbol, int limit) {
