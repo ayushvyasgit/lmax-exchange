@@ -301,6 +301,72 @@ export interface DecodedCommand {
  * The unmarshall cursor. `command` is the last line that agreed with the object
  * on the ring. A later rejection leaves that command in place.
  */
+/** One retained book image, without the orders themselves. */
+export interface SnapshotSummary {
+  id: number;
+  journalIndex: number;
+  chain: string;
+  nextOrderId: number;
+  nextTradeId: number;
+  nextSequence: number;
+  orderCount: number;
+  working: number;
+  positionCount: number;
+  tradeCount: number;
+}
+
+/** The snapshot ring. Entries are newest first. */
+export interface SnapshotCatalog {
+  capacity: number;
+  taken: number;
+  retained: number;
+  dropped: number;
+  entries: SnapshotSummary[];
+}
+
+export interface SnapshotBook {
+  symbol: string;
+  sequence: number;
+  resting: number[];
+  trades: Trade[];
+}
+
+/** A book image and the journal index it was taken at. */
+export interface BookSnapshot extends SnapshotSummary {
+  orders: Order[];
+  positions: Position[];
+  books: SnapshotBook[];
+}
+
+export interface SnapshotMismatch {
+  scope: string;
+  index: number;
+  field: string;
+  expected: string;
+  actual: string;
+}
+
+/**
+ * A recovery check. `agrees` means the image plus the later journal lines
+ * rebuild the live book. `prefixChecked` means the image itself was rebuilt
+ * from the log, which requires that nothing has dropped out of the window.
+ */
+export interface SnapshotCheck {
+  id: number;
+  journalIndex: number;
+  chain: string;
+  liveAppended: number;
+  liveDropped: number;
+  anchored: boolean;
+  recoverable: boolean;
+  prefixChecked: boolean;
+  suffixApplied: number;
+  suffixMatched: number;
+  imageAgrees: boolean;
+  agrees: boolean;
+  mismatches: SnapshotMismatch[];
+}
+
 export interface UnmarshalStatus {
   decoded: number;
   rejected: number;

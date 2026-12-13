@@ -191,6 +191,37 @@ describe("createHttpClient", () => {
     });
   });
 
+  it("takes a snapshot and checks that it still rebuilds the book", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      if (init?.method === "POST") {
+        expect(url).toBe("http://exchange.test/api/v1/snapshots");
+        return jsonResponse(201, { id: 4, journalIndex: 6, chain: "abc12345", orderCount: 2, orders: [] });
+      }
+      if (url.endsWith("/check")) {
+        expect(url).toBe("http://exchange.test/api/v1/snapshots/4/check");
+        return jsonResponse(200, {
+          id: 4,
+          journalIndex: 6,
+          agrees: true,
+          prefixChecked: true,
+          suffixApplied: 0,
+          mismatches: [],
+        });
+      }
+      if (url.endsWith("/snapshots/4")) {
+        return jsonResponse(200, { id: 4, journalIndex: 6, orders: [{ id: 1, status: "NEW" }] });
+      }
+      expect(url).toBe("http://exchange.test/api/v1/snapshots");
+      return jsonResponse(200, { capacity: 8, taken: 1, retained: 1, dropped: 0, entries: [{ id: 4 }] });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.snapshots()).resolves.toMatchObject({ taken: 1, entries: [{ id: 4 }] });
+    await expect(client.takeSnapshot()).resolves.toMatchObject({ id: 4, journalIndex: 6 });
+    await expect(client.snapshot(4)).resolves.toMatchObject({ orders: [{ status: "NEW" }] });
+    await expect(client.checkSnapshot(4)).resolves.toMatchObject({ agrees: true, suffixApplied: 0 });
+  });
+
   it("reads the output ring cursors", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe("http://exchange.test/api/v1/output");

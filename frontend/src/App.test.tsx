@@ -177,6 +177,16 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
       matched: 1,
       mismatches: [],
     })),
+    snapshots: vi.fn(async () => ({
+      capacity: 8,
+      taken: 0,
+      retained: 0,
+      dropped: 0,
+      entries: [],
+    })),
+    takeSnapshot: vi.fn(),
+    snapshot: vi.fn(),
+    checkSnapshot: vi.fn(),
     replication: vi.fn(async () => ({
       running: true,
       confirmedIndex: 1,
@@ -258,6 +268,7 @@ describe("App", () => {
     expect(await screen.findByRole("region", { name: "Journal" })).toHaveTextContent(
       "ENTER BUY 2 @ 99.00 BTC-USD DESK (desk)",
     );
+    expect(await screen.findByText("No snapshot yet.")).toBeInTheDocument();
     expect(await screen.findByRole("region", { name: "Replica" })).toHaveTextContent(
       "Replica 1 of 1 · chain abc12345 · in step",
     );

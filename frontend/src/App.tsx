@@ -7,6 +7,7 @@ import { IngressStrip } from "./components/IngressStrip";
 import { OutputStrip } from "./components/OutputStrip";
 import { JournalStrip } from "./components/JournalStrip";
 import { ReplicaStrip } from "./components/ReplicaStrip";
+import { SnapshotStrip } from "./components/SnapshotStrip";
 import { OrderBook } from "./components/OrderBook";
 import { OrderTicket, type TicketValue } from "./components/OrderTicket";
 import { Positions } from "./components/Positions";
@@ -17,6 +18,7 @@ import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side }
 import { useIngress } from "./useIngress";
 import { useOutput } from "./useOutput";
 import { useJournal } from "./useJournal";
+import { useSnapshots } from "./useSnapshots";
 import { useMarket } from "./useMarket";
 import { useReplica } from "./useReplica";
 import { useUnmarshal } from "./useUnmarshal";
@@ -65,6 +67,7 @@ export function App({
   const ingress = useIngress(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const output = useOutput(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const journal = useJournal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
+  const snapshots = useSnapshots(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const replica = useReplica(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const decoded = useUnmarshal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const { book, trades, orders, positions, reports, health, reload } = useMarket(
@@ -213,6 +216,22 @@ export function App({
         replaying={journal.replaying}
         symbol={symbol}
         onReplay={() => void journal.replayNow()}
+      />
+      <SnapshotStrip
+        catalog={snapshots.catalog}
+        error={snapshots.error}
+        selectedId={snapshots.selectedId}
+        detail={snapshots.detail}
+        detailError={snapshots.detailError}
+        symbol={symbol}
+        appended={journal.snapshot?.appended ?? null}
+        taking={snapshots.taking}
+        checking={snapshots.checking}
+        check={snapshots.check}
+        checkError={snapshots.checkError}
+        onSelect={snapshots.select}
+        onTake={() => void snapshots.take()}
+        onCheck={() => void snapshots.checkNow()}
       />
       <ReplicaStrip
         status={replica.status}

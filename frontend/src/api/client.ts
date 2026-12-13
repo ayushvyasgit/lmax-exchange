@@ -6,8 +6,11 @@ import type {
   OrdersResponse,
   PlaceOrderRequest,
   IngressStatus,
+  BookSnapshot,
   JournalSnapshot,
   OutputStatus,
+  SnapshotCatalog,
+  SnapshotCheck,
   PlaceOrderResponse,
   ReplicationStatus,
   UnmarshalStatus,
@@ -47,6 +50,10 @@ export interface ExchangeApi {
   output(): Promise<OutputStatus>;
   journal(limit?: number): Promise<JournalSnapshot>;
   replay(): Promise<ReplayReport>;
+  snapshots(): Promise<SnapshotCatalog>;
+  takeSnapshot(): Promise<BookSnapshot>;
+  snapshot(id: number): Promise<BookSnapshot>;
+  checkSnapshot(id: number): Promise<SnapshotCheck>;
   replication(limit?: number): Promise<ReplicationStatus>;
   unmarshal(): Promise<UnmarshalStatus>;
 }
@@ -115,6 +122,10 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
     output: () => request("/api/v1/output", undefined, [200]),
     journal: (limit = 16) => request(`/api/v1/journal?limit=${limit}`, undefined, [200]),
     replay: () => request("/api/v1/journal/replay", undefined, [200]),
+    snapshots: () => request("/api/v1/snapshots", undefined, [200]),
+    takeSnapshot: () => request("/api/v1/snapshots", { method: "POST" }, [201]),
+    snapshot: (id) => request(`/api/v1/snapshots/${id}`, undefined, [200]),
+    checkSnapshot: (id) => request(`/api/v1/snapshots/${id}/check`, undefined, [200]),
     replication: (limit = 8) => request(`/api/v1/replication?limit=${limit}`, undefined, [200]),
     unmarshal: () => request("/api/v1/unmarshal", undefined, [200]),
   };

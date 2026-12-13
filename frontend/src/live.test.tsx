@@ -133,6 +133,16 @@ function api(): ExchangeApi {
       entries: [],
     })),
     replay: vi.fn(),
+    snapshots: vi.fn(async () => ({
+      capacity: 8,
+      taken: 0,
+      retained: 0,
+      dropped: 0,
+      entries: [],
+    })),
+    takeSnapshot: vi.fn(),
+    snapshot: vi.fn(),
+    checkSnapshot: vi.fn(),
     replication: vi.fn(async () => ({
       running: true,
       confirmedIndex: 0,
