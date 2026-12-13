@@ -28,6 +28,7 @@ import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 
 /**
@@ -328,6 +329,59 @@ public final class MatchingEngine {
         }
         symbolBooks.sort(Comparator.comparing(SymbolBook::symbol));
         return new BookImage(nextOrderId, nextTradeId, nextSequence, ordered, positionBook.all(), symbolBooks);
+    }
+
+    /**
+     * Replaces an empty engine with a captured image. Later commands continue the
+     * cursors, the price-time queues, and the positions. This does not publish a
+     * market event: the image is already the book, not a new command.
+     */
+    public void install(BookImage image) {
+        Objects.requireNonNull(image, "image");
+        if (nextOrderId != 1 || nextTradeId != 1 || nextSequence != 1
+                || !orders.isEmpty() || !books.isEmpty() || !positionBook.all().isEmpty()) {
+            throw new IllegalStateException("the engine is not empty");
+        }
+        for (Order order : image.orders()) {
+            knownInstrument(order.symbol());
+            knownAccount(order.accountId());
+        }
+        for (Position position : image.positions()) {
+            knownInstrument(position.symbol());
+            knownAccount(position.accountId());
+        }
+        Map<Long, Order> byId = new HashMap<>();
+        for (Order order : image.orders()) {
+            orders.put(order.id(), order);
+            rememberClient(order);
+            byId.put(order.id(), order);
+        }
+        for (SymbolBook symbolBook : image.books()) {
+            Instrument instrument = knownInstrument(symbolBook.symbol());
+            List<Order> resting = new ArrayList<>(symbolBook.resting().size());
+            for (long id : symbolBook.resting()) {
+                Order order = byId.get(id);
+                if (order == null) {
+                    throw new IllegalArgumentException("resting id " + id + " is not an order");
+                }
+                resting.add(order);
+            }
+            book(instrument).restore(symbolBook.sequence(), symbolBook.trades(), resting);
+        }
+        positionBook.restore(image.positions());
+        nextOrderId = image.nextOrderId();
+        nextTradeId = image.nextTradeId();
+        nextSequence = image.nextSequence();
+    }
+
+    private Instrument knownInstrument(String symbol) {
+        return instruments.find(symbol).orElseThrow(
+                () -> new IllegalArgumentException("unknown symbol " + symbol));
+    }
+
+    private Account knownAccount(String accountId) {
+        return accountRegistry.find(accountId).orElseThrow(
+                () -> new IllegalArgumentException("unknown account " + accountId));
     }
 
     public List<Trade> trades(String symbol, int limit) {

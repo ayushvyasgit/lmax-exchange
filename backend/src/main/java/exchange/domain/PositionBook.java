@@ -120,6 +120,27 @@ public final class PositionBook {
                 .toList();
     }
 
+    /**
+     * Loads captured positions into an empty book. The caller has already checked
+     * that the averages match the open cost. Later fills continue from these values.
+     */
+    public void restore(List<Position> image) {
+        if (image == null) {
+            throw new IllegalArgumentException("positions are required");
+        }
+        if (!positions.isEmpty()) {
+            throw new IllegalStateException("position book is not empty");
+        }
+        for (Position position : image) {
+            String key = key(position.accountId(), position.symbol());
+            Position previous = positions.putIfAbsent(key, position);
+            if (previous != null) {
+                throw new IllegalArgumentException(
+                        "duplicate position " + position.accountId() + " " + position.symbol());
+            }
+        }
+    }
+
     public List<Position> all() {
         return positions.values().stream()
                 .sorted(Comparator.comparing(Position::accountId).thenComparing(Position::symbol))

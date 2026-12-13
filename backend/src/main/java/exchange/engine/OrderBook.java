@@ -69,6 +69,26 @@ final class OrderBook {
         return List.copyOf(trades);
     }
 
+    /**
+     * Loads a captured book. The tape is copied oldest first and the resting orders
+     * join in the given order, which is price-time order. The book must be empty.
+     */
+    void restore(long sequence, List<Trade> prints, List<Order> resting) {
+        if (this.sequence != 0 || !trades.isEmpty() || !bids.isEmpty() || !asks.isEmpty()) {
+            throw new IllegalStateException("order book is not empty");
+        }
+        noteSequence(sequence);
+        for (Trade trade : prints) {
+            if (!instrument.symbol().equals(trade.symbol())) {
+                throw new IllegalArgumentException("trade is for " + trade.symbol());
+            }
+            recordTrade(trade);
+        }
+        for (Order order : resting) {
+            rest(order);
+        }
+    }
+
     List<Trade> recentTrades(int limit) {
         if (limit <= 0) {
             throw new IllegalArgumentException("limit must be positive");
