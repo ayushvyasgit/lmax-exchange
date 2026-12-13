@@ -38,11 +38,26 @@ public final class JournalReplayer {
             return report(snapshot, true, true, 0, 0, List.of());
         }
         MatchingEngine engine = new MatchingEngine(instruments, accounts);
+        ApplyResult applied = apply(engine, snapshot.entries());
+        return report(snapshot, true, true, applied.compared(), applied.matched(), applied.mismatches());
+    }
+
+    /**
+     * Applies sealed lines to an engine that already holds the book those lines continue from.
+     * The first broken line stops the apply. A fault the log expected is a match, not a stop.
+     */
+    public static ApplyResult apply(MatchingEngine engine, List<JournalRecord> records) {
+        Objects.requireNonNull(engine, "engine");
+        Objects.requireNonNull(records, "records");
         List<ReplayMismatch> mismatches = new ArrayList<>();
         int compared = 0;
         int matched = 0;
-        for (JournalRecord record : snapshot.entries()) {
+        for (JournalRecord record : records) {
             compared++;
+            if (record.open()) {
+                mismatches.add(new ReplayMismatch(record.index(), "OPEN", "sealed", "open"));
+                break;
+            }
             JournalCodec.Command command;
             try {
                 command = JournalCodec.decode(record.line());
@@ -85,7 +100,7 @@ public final class JournalReplayer {
                 }
             }
         }
-        return report(snapshot, true, true, compared, matched, mismatches);
+        return new ApplyResult(compared, matched, mismatches);
     }
 
     private static boolean same(JournalRecord record, MatchResult result, List<ReplayMismatch> mismatches) {
@@ -283,5 +298,15 @@ public final class JournalReplayer {
     }
 
     private record Check(boolean chainValid, boolean prefix, List<ReplayMismatch> mismatches) {
+    }
+
+    /** How many sealed lines were applied, and where they disagreed. */
+    public record ApplyResult(int compared, int matched, List<ReplayMismatch> mismatches) {
+        public ApplyResult {
+            if (compared < 0 || matched < 0 || matched > compared) {
+                throw new IllegalArgumentException("replay counts are inconsistent");
+            }
+            mismatches = List.copyOf(mismatches);
+        }
     }
 }
