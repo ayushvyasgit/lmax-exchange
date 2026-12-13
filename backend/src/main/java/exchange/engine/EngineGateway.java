@@ -19,6 +19,11 @@ import exchange.journal.JournalReplayer;
 import exchange.journal.JournalStage;
 import exchange.journal.ReplayReport;
 import exchange.replicate.ReplicationStage;
+import exchange.snapshot.ExchangeSnapshot;
+import exchange.snapshot.SnapshotChecker;
+import exchange.snapshot.SnapshotMissingException;
+import exchange.snapshot.SnapshotReport;
+import exchange.snapshot.SnapshotStore;
 import exchange.replicate.ReplicationStatus;
 import exchange.replicate.Replicator;
 import exchange.unmarshal.UnmarshalStatus;
@@ -28,6 +33,7 @@ import exchange.unmarshal.UnmarshallStage;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
@@ -53,6 +59,7 @@ public final class EngineGateway implements AutoCloseable {
     private final Journal journal;
     private final Replicator replicator;
     private final UnmarshalTracker unmarshalTracker;
+    private final SnapshotStore snapshots = new SnapshotStore();
     private final InstrumentRegistry instruments;
     private final AccountRegistry accounts;
     private final AtomicBoolean open = new AtomicBoolean(true);
@@ -170,6 +177,32 @@ public final class EngineGateway implements AutoCloseable {
 
     public ReplayReport replayJournal() {
         return JournalReplayer.replay(journal.snapshot(), instruments, accounts);
+    }
+
+    /**
+     * Captures the book at the sealed journal index. This runs on the business-logic thread,
+     * so the image and the index are one cut. The catalog published afterwards is read
+     * without entering the ring.
+     */
+    public ExchangeSnapshot takeSnapshot() {
+        return execute(engine -> snapshots.take(engine.image(), journal.snapshot()));
+    }
+
+    public SnapshotStore.Catalog snapshotCatalog() {
+        return snapshots.catalog();
+    }
+
+    public Optional<ExchangeSnapshot> snapshot(long id) {
+        return snapshots.find(id);
+    }
+
+    /**
+     * Installs the image on a fresh engine, replays the journal lines after it, and compares
+     * that book with the live one. The live image is read on the business-logic thread.
+     */
+    public SnapshotReport checkSnapshot(long id) {
+        ExchangeSnapshot shot = snapshots.find(id).orElseThrow(() -> new SnapshotMissingException(id));
+        return execute(engine -> SnapshotChecker.check(shot, journal.snapshot(), engine.image(), instruments, accounts));
     }
 
     /** A read of the replica cursor. This does not enter the input ring. */

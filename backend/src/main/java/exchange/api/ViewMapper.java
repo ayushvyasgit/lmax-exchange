@@ -15,6 +15,12 @@ import exchange.api.dto.ReplicaEntryDto;
 import exchange.api.dto.ReplayDto;
 import exchange.api.dto.ReplayMismatchDto;
 import exchange.api.dto.ReplicationDto;
+import exchange.api.dto.SnapshotBookDto;
+import exchange.api.dto.SnapshotCatalogDto;
+import exchange.api.dto.SnapshotCheckDto;
+import exchange.api.dto.SnapshotDetailDto;
+import exchange.api.dto.SnapshotMismatchDto;
+import exchange.api.dto.SnapshotSummaryDto;
 import exchange.api.dto.TradeDto;
 import exchange.api.dto.UnmarshalDto;
 import exchange.domain.Account;
@@ -35,6 +41,12 @@ import exchange.journal.JournalOutcome;
 import exchange.journal.JournalRecord;
 import exchange.journal.ReplayMismatch;
 import exchange.journal.ReplayReport;
+import exchange.snapshot.BookImage;
+import exchange.snapshot.ExchangeSnapshot;
+import exchange.snapshot.SnapshotMismatch;
+import exchange.snapshot.SnapshotReport;
+import exchange.snapshot.SnapshotStore;
+import exchange.snapshot.SymbolBook;
 import exchange.replicate.ReplicaRecord;
 import exchange.replicate.ReplicationStatus;
 import exchange.unmarshal.DecodedCommand;
@@ -262,6 +274,114 @@ public final class ViewMapper {
                 null,
                 command.line()
         );
+    }
+
+    public SnapshotCatalogDto snapshots(SnapshotStore.Catalog catalog) {
+        List<SnapshotSummaryDto> entries = new ArrayList<>();
+        for (ExchangeSnapshot shot : catalog.entries()) {
+            entries.add(summary(shot));
+        }
+        return new SnapshotCatalogDto(
+                catalog.capacity(),
+                catalog.taken(),
+                catalog.retained(),
+                catalog.dropped(),
+                List.copyOf(entries)
+        );
+    }
+
+    public SnapshotDetailDto snapshot(ExchangeSnapshot shot, List<Instrument> instruments) {
+        BookImage image = shot.image();
+        List<OrderDto> orders = new ArrayList<>();
+        for (Order order : image.orders()) {
+            orders.add(order(order, instrument(order.symbol(), instruments)));
+        }
+        List<PositionDto> positions = new ArrayList<>();
+        for (Position position : image.positions()) {
+            Instrument instrument = instrument(position.symbol(), instruments);
+            positions.add(position(position, instrument, image.depth(position.symbol()), image.lastTradePrice(position.symbol())));
+        }
+        List<SnapshotBookDto> books = new ArrayList<>();
+        for (SymbolBook book : image.books()) {
+            Instrument instrument = instrument(book.symbol(), instruments);
+            List<TradeDto> trades = new ArrayList<>();
+            for (Trade trade : book.trades()) {
+                trades.add(trade(trade, instrument));
+            }
+            books.add(new SnapshotBookDto(book.symbol(), book.sequence(), book.resting(), List.copyOf(trades)));
+        }
+        SnapshotSummaryDto counts = summary(shot);
+        return new SnapshotDetailDto(
+                counts.id(),
+                counts.journalIndex(),
+                counts.chain(),
+                counts.nextOrderId(),
+                counts.nextTradeId(),
+                counts.nextSequence(),
+                counts.orderCount(),
+                counts.working(),
+                counts.positionCount(),
+                counts.tradeCount(),
+                List.copyOf(orders),
+                List.copyOf(positions),
+                List.copyOf(books)
+        );
+    }
+
+    public SnapshotCheckDto snapshotCheck(SnapshotReport report) {
+        List<SnapshotMismatchDto> mismatches = new ArrayList<>();
+        for (SnapshotMismatch mismatch : report.mismatches()) {
+            if (mismatches.size() == 32) {
+                break;
+            }
+            mismatches.add(new SnapshotMismatchDto(
+                    mismatch.scope(),
+                    mismatch.index(),
+                    mismatch.field(),
+                    mismatch.expected(),
+                    mismatch.actual()
+            ));
+        }
+        return new SnapshotCheckDto(
+                report.snapshotId(),
+                report.journalIndex(),
+                JournalChain.hex(report.journalChain()),
+                report.liveAppended(),
+                report.liveDropped(),
+                report.anchored(),
+                report.recoverable(),
+                report.prefixChecked(),
+                report.suffixApplied(),
+                report.suffixMatched(),
+                report.imageAgrees(),
+                report.agrees(),
+                List.copyOf(mismatches)
+        );
+    }
+
+    private SnapshotSummaryDto summary(ExchangeSnapshot shot) {
+        BookImage image = shot.image();
+        return new SnapshotSummaryDto(
+                shot.id(),
+                shot.journalIndex(),
+                JournalChain.hex(shot.journalChain()),
+                image.nextOrderId(),
+                image.nextTradeId(),
+                image.nextSequence(),
+                image.orders().size(),
+                image.workingCount(),
+                image.positions().size(),
+                image.tradeCount()
+        );
+    }
+
+    private static Instrument instrument(String symbol, List<Instrument> instruments) {
+        for (Instrument instrument : instruments) {
+            if (instrument.symbol().equalsIgnoreCase(symbol)) {
+                return instrument;
+            }
+        }
+        throw new IllegalArgumentException("unknown symbol " + symbol);
     }
 
     public ReplayDto replay(ReplayReport report) {

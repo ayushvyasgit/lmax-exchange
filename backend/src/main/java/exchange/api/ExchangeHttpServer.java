@@ -23,6 +23,8 @@ import exchange.engine.MatchingEngine;
 import exchange.engine.MatchingException;
 import exchange.output.OutputStatus;
 import exchange.replicate.ReplicationException;
+import exchange.snapshot.ExchangeSnapshot;
+import exchange.snapshot.SnapshotMissingException;
 import exchange.unmarshal.UnmarshalException;
 
 import java.io.ByteArrayOutputStream;
@@ -187,6 +189,10 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 journal(exchange);
                 return;
             }
+            if ("/api/v1/snapshots".equals(path) || path.startsWith("/api/v1/snapshots/")) {
+                snapshots(exchange, method, path);
+                return;
+            }
             if ("/api/v1/accounts".equals(path)) {
                 if (!"GET".equals(method)) {
                     methodNotAllowed(exchange);
@@ -263,6 +269,8 @@ public final class ExchangeHttpServer implements AutoCloseable {
             writeError(exchange, 400, "BAD_REQUEST", "request body is not valid JSON");
         } catch (IllegalArgumentException ex) {
             writeError(exchange, 400, "BAD_REQUEST", ex.getMessage());
+        } catch (SnapshotMissingException ex) {
+            writeError(exchange, 404, "UNKNOWN_SNAPSHOT", ex.getMessage());
         } catch (ReplicationException ex) {
             writeError(exchange, 503, ex.reason().name(), ex.getMessage());
         } catch (UnmarshalException ex) {
@@ -300,6 +308,46 @@ public final class ExchangeHttpServer implements AutoCloseable {
     private void replication(HttpExchange exchange) throws IOException {
         int limit = intParam(query(exchange), "limit", 8, 1, 40);
         writeJson(exchange, 200, views.replication(gateway.replicationStatus(), limit));
+    }
+
+    private void snapshots(HttpExchange exchange, String method, String path) throws IOException {
+        if ("/api/v1/snapshots".equals(path)) {
+            if ("GET".equals(method)) {
+                writeJson(exchange, 200, views.snapshots(gateway.snapshotCatalog()));
+                return;
+            }
+            if ("POST".equals(method)) {
+                writeJson(exchange, 201, views.snapshot(gateway.takeSnapshot(), gateway.instruments()));
+                return;
+            }
+            methodNotAllowed(exchange);
+            return;
+        }
+        String rest = path.substring("/api/v1/snapshots/".length());
+        boolean check = false;
+        if (rest.endsWith("/check")) {
+            check = true;
+            rest = rest.substring(0, rest.length() - "/check".length());
+        }
+        if (rest.isEmpty() || rest.indexOf('/') >= 0) {
+            writeError(exchange, 404, "NOT_FOUND", "no such route");
+            return;
+        }
+        long id = snapshotId(rest);
+        if (check) {
+            if (!"GET".equals(method)) {
+                methodNotAllowed(exchange);
+                return;
+            }
+            writeJson(exchange, 200, views.snapshotCheck(gateway.checkSnapshot(id)));
+            return;
+        }
+        if (!"GET".equals(method)) {
+            methodNotAllowed(exchange);
+            return;
+        }
+        ExchangeSnapshot shot = gateway.snapshot(id).orElseThrow(() -> new SnapshotMissingException(id));
+        writeJson(exchange, 200, views.snapshot(shot, gateway.instruments()));
     }
 
     private void journal(HttpExchange exchange) throws IOException {
@@ -439,6 +487,18 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 throw new IllegalArgumentException("request body is required");
             }
             return out.toByteArray();
+        }
+    }
+
+    private static long snapshotId(String raw) {
+        try {
+            long id = Long.parseLong(raw);
+            if (id <= 0) {
+                throw new IllegalArgumentException("snapshot id must be positive");
+            }
+            return id;
+        } catch (NumberFormatException ex) {
+            throw new IllegalArgumentException("snapshot id must be an integer");
         }
     }
 
