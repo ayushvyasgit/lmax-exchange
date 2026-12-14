@@ -69,6 +69,42 @@ public final class SnapshotStore {
         return catalog;
     }
 
+    /**
+     * Installs images that were read from disk. {@code oldestFirst} is the
+     * retained ring. {@code taken} counts every image that was stored, including
+     * ones that no longer fit in the ring.
+     */
+    public void restore(List<ExchangeSnapshot> oldestFirst, long taken) {
+        if (this.taken != 0 || size != 0) {
+            throw new IllegalStateException("snapshots are not empty");
+        }
+        if (oldestFirst == null) {
+            throw new IllegalArgumentException("snapshots are required");
+        }
+        if (oldestFirst.size() > capacity) {
+            throw new IllegalArgumentException("snapshot tail exceeds capacity");
+        }
+        if (taken < oldestFirst.size()) {
+            throw new IllegalArgumentException("taken count is behind the ring");
+        }
+        long previous = 0;
+        for (ExchangeSnapshot shot : oldestFirst) {
+            if (shot.id() <= previous) {
+                throw new IllegalArgumentException("snapshot ids must increase");
+            }
+            previous = shot.id();
+        }
+        for (ExchangeSnapshot shot : oldestFirst) {
+            slots[size] = shot;
+            size++;
+        }
+        if (!oldestFirst.isEmpty()) {
+            nextId = oldestFirst.get(oldestFirst.size() - 1).id() + 1;
+        }
+        this.taken = taken;
+        publish();
+    }
+
     public Optional<ExchangeSnapshot> find(long id) {
         if (id <= 0) {
             return Optional.empty();

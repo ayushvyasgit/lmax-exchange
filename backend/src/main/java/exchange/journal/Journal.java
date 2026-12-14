@@ -18,6 +18,7 @@ public final class Journal {
     private final int capacity;
     private final JournalRecord[] retained;
     private long appended;
+    private long floor;
     private int chain = JournalChain.GENESIS;
     private JournalRecord pending;
     private volatile Snapshot snapshot;
@@ -76,6 +77,7 @@ public final class Journal {
         chain = next;
         appended = index;
         pending = record;
+        noteFloor();
         publish();
     }
 
@@ -90,15 +92,17 @@ public final class Journal {
         publish();
     }
 
-    public void sealIfOpen(IngressEvent event) {
+    /** Seals the open record, or returns null when nothing is open. */
+    public JournalRecord sealIfOpen(IngressEvent event) {
         if (pending == null) {
-            return;
+            return null;
         }
         Objects.requireNonNull(event, "event");
         if (event.kind() != IngressEvent.Kind.ENTER && event.kind() != IngressEvent.Kind.CANCEL) {
             throw new IllegalStateException("journal record " + pending.index() + " is open on " + event.kind());
         }
         seal(JournalOutcome.from(event));
+        return retained[slot(appended)];
     }
 
     /** The record {@link #append} opened and {@link #seal} has not finished. Null when nothing is open. */
@@ -121,6 +125,80 @@ public final class Journal {
         chain = previous;
         appended = index - 1;
         pending = null;
+        if (appended == 0) {
+            floor = 0;
+        } else if (floor > appended) {
+            floor = appended;
+        }
+        publish();
+    }
+
+    /**
+     * Installs a sealed window that was read from a durable file. The tail is the
+     * retained records, oldest first. {@code dropped} counts the lines that are
+     * not in the tail, including a prefix the file itself no longer holds.
+     * {@code chain} is the link the next line must follow.
+     */
+    public void restore(List<JournalRecord> tail, long dropped, int chain) {
+        if (appended != 0 || pending != null || floor != 0) {
+            throw new IllegalStateException("journal is not empty");
+        }
+        if (tail == null) {
+            throw new IllegalArgumentException("tail is required");
+        }
+        if (dropped < 0) {
+            throw new IllegalArgumentException("dropped count must not be negative");
+        }
+        if (tail.isEmpty()) {
+            if (dropped == 0) {
+                if (chain != JournalChain.GENESIS) {
+                    throw new IllegalArgumentException("an empty journal has no chain");
+                }
+                return;
+            }
+            this.appended = dropped;
+            this.chain = chain;
+            publish();
+            return;
+        }
+        if (tail.size() > capacity) {
+            throw new IllegalArgumentException("journal tail exceeds capacity");
+        }
+        long first = dropped + 1;
+        int rolling = tail.get(0).previousChain();
+        if (dropped == 0 && rolling != JournalChain.GENESIS) {
+            throw new IllegalArgumentException("the first line does not follow the genesis chain");
+        }
+        for (int i = 0; i < tail.size(); i++) {
+            JournalRecord record = tail.get(i);
+            if (record.open()) {
+                throw new IllegalArgumentException("journal record " + record.index() + " is open");
+            }
+            if (record.index() != first + i) {
+                throw new IllegalArgumentException("journal indexes are not contiguous");
+            }
+            if (record.previousChain() != rolling) {
+                throw new IllegalArgumentException("journal chain does not link");
+            }
+            int next = JournalChain.link(rolling, record.line());
+            if (next != record.chain()) {
+                throw new IllegalArgumentException("journal checksum does not match");
+            }
+            rolling = next;
+        }
+        if (rolling != chain) {
+            throw new IllegalArgumentException("journal chain does not match the tip");
+        }
+        long tip = tail.get(tail.size() - 1).index();
+        if (tip - tail.size() != dropped) {
+            throw new IllegalArgumentException("dropped count does not match");
+        }
+        for (JournalRecord record : tail) {
+            retained[slot(record.index())] = record;
+        }
+        this.chain = chain;
+        this.appended = tip;
+        this.floor = first;
         publish();
     }
 
@@ -128,9 +206,28 @@ public final class Journal {
         return snapshot;
     }
 
+    private void noteFloor() {
+        if (floor == 0 || floor > appended) {
+            floor = appended;
+        }
+        if (appended - floor + 1 > capacity) {
+            floor = appended - capacity + 1;
+        }
+    }
+
     private void publish() {
-        int kept = (int) Math.min(appended, capacity);
-        long first = appended - kept + 1;
+        int kept;
+        long first;
+        if (appended == 0 || floor <= 0 || floor > appended) {
+            kept = 0;
+            first = 1;
+        } else {
+            kept = (int) (appended - floor + 1);
+            if (kept > capacity) {
+                throw new IllegalStateException("journal window exceeds capacity");
+            }
+            first = floor;
+        }
         JournalRecord[] view = new JournalRecord[kept];
         int pendingCount = 0;
         for (int i = 0; i < kept; i++) {

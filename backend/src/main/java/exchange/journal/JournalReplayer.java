@@ -182,19 +182,28 @@ public final class JournalReplayer {
         List<JournalRecord> entries = snapshot.entries();
         boolean chainValid = true;
         if (entries.isEmpty()) {
-            if (snapshot.appended() != 0
-                    || snapshot.chain() != JournalChain.GENESIS
-                    || snapshot.dropped() != 0
-                    || snapshot.pending() != 0) {
+            if (snapshot.pending() != 0 || snapshot.retained() != 0 || snapshot.dropped() != snapshot.appended()) {
                 mismatches.add(new ReplayMismatch(
                         0,
                         "CHAIN",
-                        JournalChain.hex(JournalChain.GENESIS),
-                        JournalChain.hex(snapshot.chain())
+                        Long.toString(snapshot.appended()),
+                        Long.toString(snapshot.dropped())
                 ));
-                chainValid = false;
+                return new Check(false, false, mismatches);
             }
-            return new Check(chainValid, chainValid, mismatches);
+            if (snapshot.appended() == 0) {
+                if (snapshot.chain() != JournalChain.GENESIS) {
+                    mismatches.add(new ReplayMismatch(
+                            0,
+                            "CHAIN",
+                            JournalChain.hex(JournalChain.GENESIS),
+                            JournalChain.hex(snapshot.chain())
+                    ));
+                    return new Check(false, false, mismatches);
+                }
+                return new Check(true, true, mismatches);
+            }
+            return new Check(true, false, mismatches);
         }
         if (snapshot.dropped() == 0 && entries.get(0).previousChain() != JournalChain.GENESIS) {
             mismatches.add(new ReplayMismatch(

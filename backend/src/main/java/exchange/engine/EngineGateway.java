@@ -9,6 +9,9 @@ import exchange.domain.AccountRegistry;
 import exchange.domain.Instrument;
 import exchange.domain.InstrumentRegistry;
 import exchange.domain.NewOrder;
+import exchange.durability.DurableStatus;
+import exchange.durability.DurableStore;
+import exchange.durability.Recovery;
 import exchange.ingress.IngressEvent;
 import exchange.ingress.IngressHandler;
 import exchange.ingress.IngressProcessor;
@@ -18,6 +21,7 @@ import exchange.journal.Journal;
 import exchange.journal.JournalReplayer;
 import exchange.journal.JournalStage;
 import exchange.journal.ReplayReport;
+import exchange.replicate.ReplicaLog;
 import exchange.replicate.ReplicationStage;
 import exchange.snapshot.ExchangeSnapshot;
 import exchange.snapshot.SnapshotChecker;
@@ -30,6 +34,7 @@ import exchange.unmarshal.UnmarshalStatus;
 import exchange.unmarshal.UnmarshalTracker;
 import exchange.unmarshal.UnmarshallStage;
 
+import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -60,6 +65,7 @@ public final class EngineGateway implements AutoCloseable {
     private final Replicator replicator;
     private final UnmarshalTracker unmarshalTracker;
     private final SnapshotStore snapshots = new SnapshotStore();
+    private final DurableStore durable;
     private final InstrumentRegistry instruments;
     private final AccountRegistry accounts;
     private final AtomicBoolean open = new AtomicBoolean(true);
@@ -97,14 +103,80 @@ public final class EngineGateway implements AutoCloseable {
             List<IngressHandler> afterConfirm,
             Replicator replicator
     ) {
+        this(engine, capacity, aheadOfMatch, afterConfirm, replicator, null, null);
+    }
+
+    /**
+     * Opens the journal directory, installs the newest snapshot whose suffix is
+     * still in the file, and continues on {@code engine}. The directory is
+     * created when it is missing. A dropped prefix with no covering snapshot
+     * refuses to start.
+     */
+    public static EngineGateway open(MatchingEngine engine, Path directory) {
+        Objects.requireNonNull(engine, "engine");
+        Objects.requireNonNull(directory, "directory");
+        DurableStore store = DurableStore.open(directory);
+        try {
+            Recovery.Loaded loaded = store.recover(
+                    new InstrumentRegistry(engine.instruments()),
+                    new AccountRegistry(engine.accounts())
+            );
+            if (!loaded.image().isEmpty()) {
+                engine.install(loaded.image());
+            }
+            ReplicaLog replicaLog = new ReplicaLog();
+            replicaLog.restore(
+                    loaded.journalTail(Journal.DEFAULT_CAPACITY),
+                    loaded.confirmed(),
+                    loaded.chain(),
+                    loaded.replicaBytes()
+            );
+            Replicator replicator = new Replicator(replicaLog, frame -> {
+            });
+            return new EngineGateway(
+                    engine,
+                    RingBuffer.DEFAULT_CAPACITY,
+                    List.of(),
+                    List.of(),
+                    replicator,
+                    store,
+                    loaded
+            );
+        } catch (RuntimeException ex) {
+            store.close();
+            throw ex;
+        }
+    }
+
+    private EngineGateway(
+            MatchingEngine engine,
+            int capacity,
+            List<IngressHandler> aheadOfMatch,
+            List<IngressHandler> afterConfirm,
+            Replicator replicator,
+            DurableStore store,
+            Recovery.Loaded loaded
+    ) {
         Objects.requireNonNull(engine, "engine");
         this.replicator = Objects.requireNonNull(replicator, "replicator");
+        this.durable = store;
         List<IngressHandler> between = List.copyOf(afterConfirm);
         this.instruments = new InstrumentRegistry(engine.instruments());
         this.accounts = new AccountRegistry(engine.accounts());
         this.journal = new Journal();
+        if (loaded != null) {
+            journal.restore(
+                    loaded.journalTail(Journal.DEFAULT_CAPACITY),
+                    loaded.journalDropped(Journal.DEFAULT_CAPACITY),
+                    loaded.chain()
+            );
+            snapshots.restore(
+                    loaded.retainedSnapshots(SnapshotStore.DEFAULT_CAPACITY),
+                    loaded.snapshotsTaken()
+            );
+        }
         this.unmarshalTracker = new UnmarshalTracker();
-        JournalStage stage = new JournalStage(journal);
+        JournalStage stage = new JournalStage(journal, store);
         ReplicationStage replication = new ReplicationStage(journal, replicator);
         UnmarshallStage unmarshall = new UnmarshallStage(journal, replicator, unmarshalTracker);
         List<IngressHandler> ahead = new ArrayList<>(aheadOfMatch.size() + between.size() + 3);
@@ -185,7 +257,18 @@ public final class EngineGateway implements AutoCloseable {
      * without entering the ring.
      */
     public ExchangeSnapshot takeSnapshot() {
-        return execute(engine -> snapshots.take(engine.image(), journal.snapshot()));
+        return execute(engine -> {
+            ExchangeSnapshot shot = snapshots.take(engine.image(), journal.snapshot());
+            if (durable != null) {
+                durable.save(shot);
+            }
+            return shot;
+        });
+    }
+
+    /** The durable file. This read does not enter the input ring. A memory gateway reports itself disabled. */
+    public DurableStatus durability() {
+        return durable == null ? DurableStatus.memory() : durable.status();
     }
 
     public SnapshotStore.Catalog snapshotCatalog() {
@@ -224,17 +307,23 @@ public final class EngineGateway implements AutoCloseable {
         if (!open.compareAndSet(true, false)) {
             return;
         }
-        processor.shutdown();
-        replicator.close();
         try {
-            if (!processor.awaitTermination(2, TimeUnit.SECONDS)) {
+            processor.shutdown();
+            replicator.close();
+            try {
+                if (!processor.awaitTermination(2, TimeUnit.SECONDS)) {
+                    processor.halt();
+                    replicator.close();
+                }
+            } catch (InterruptedException interrupted) {
+                Thread.currentThread().interrupt();
                 processor.halt();
                 replicator.close();
             }
-        } catch (InterruptedException interrupted) {
-            Thread.currentThread().interrupt();
-            processor.halt();
-            replicator.close();
+        } finally {
+            if (durable != null) {
+                durable.close();
+            }
         }
     }
 

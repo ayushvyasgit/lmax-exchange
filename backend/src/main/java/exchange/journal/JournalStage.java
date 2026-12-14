@@ -12,18 +12,36 @@ import java.util.Objects;
  */
 public final class JournalStage implements IngressHandler, IngressObserver {
     private final Journal journal;
+    private final JournalSink sink;
 
     public JournalStage(Journal journal) {
+        this(journal, null);
+    }
+
+    public JournalStage(Journal journal, JournalSink sink) {
         this.journal = Objects.requireNonNull(journal, "journal");
+        this.sink = sink;
     }
 
     @Override
     public void onEvent(IngressEvent event, long sequence) {
+        if (sink != null && sink.faulted()) {
+            throw new IllegalStateException("durable journal is closed");
+        }
         journal.append(event, sequence);
     }
 
     @Override
     public void afterEvent(IngressEvent event, long sequence) {
-        journal.sealIfOpen(event);
+        JournalRecord sealed = journal.sealIfOpen(event);
+        if (sealed == null || sink == null) {
+            return;
+        }
+        try {
+            sink.append(sealed);
+        } catch (RuntimeException ex) {
+            sink.noteFault(ex);
+            event.storeFailure(ex);
+        }
     }
 }

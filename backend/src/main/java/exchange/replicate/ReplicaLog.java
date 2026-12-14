@@ -110,7 +110,12 @@ public final class ReplicaLog {
         chain = frame.chain();
         confirmed = frame.index();
         bytes += size;
-        floor = confirmed > capacity ? confirmed - capacity + 1 : 1;
+        if (floor == 0 || floor > confirmed) {
+            floor = confirmed;
+        }
+        if (confirmed - floor + 1 > capacity) {
+            floor = confirmed - capacity + 1;
+        }
         publish();
     }
 
@@ -138,7 +143,92 @@ public final class ReplicaLog {
         confirmed = index - 1;
         if (confirmed == 0) {
             floor = 0;
+        } else if (floor > confirmed) {
+            floor = confirmed + 1;
         }
+        publish();
+    }
+
+    /**
+     * Installs a confirmed window before the replica thread starts.
+     * {@code lineBytes} counts every line still in the durable file, including
+     * lines that are outside this window. An empty tail with a positive
+     * {@code confirmed} is a prefix that was dropped and not kept.
+     */
+    public void restore(java.util.List<JournalRecord> tail, long confirmed, int chain, long lineBytes) {
+        if (this.confirmed != 0 || floor != 0) {
+            throw new IllegalStateException("replica is not empty");
+        }
+        if (tail == null) {
+            throw new IllegalArgumentException("tail is required");
+        }
+        if (confirmed < 0 || lineBytes < 0) {
+            throw new IllegalArgumentException("replica counts must be non-negative");
+        }
+        if (tail.isEmpty()) {
+            if (confirmed == 0) {
+                if (chain != JournalChain.GENESIS || lineBytes != 0) {
+                    throw new IllegalArgumentException("an empty replica has no chain");
+                }
+                return;
+            }
+            this.confirmed = confirmed;
+            this.chain = chain;
+            this.bytes = lineBytes;
+            this.floor = confirmed + 1;
+            publish();
+            return;
+        }
+        if (tail.size() > capacity) {
+            throw new IllegalArgumentException("replica tail exceeds capacity");
+        }
+        long first = confirmed - tail.size() + 1;
+        if (first <= 0) {
+            throw new IllegalArgumentException("replica window does not fit");
+        }
+        int rolling = tail.get(0).previousChain();
+        if (first == 1 && rolling != JournalChain.GENESIS) {
+            throw new IllegalArgumentException("the first line does not follow the genesis chain");
+        }
+        ReplicaRecord[] copies = new ReplicaRecord[tail.size()];
+        long counted = 0;
+        for (int i = 0; i < tail.size(); i++) {
+            JournalRecord record = tail.get(i);
+            if (record.index() != first + i) {
+                throw new IllegalArgumentException("replica indexes are not contiguous");
+            }
+            if (record.previousChain() != rolling) {
+                throw new IllegalArgumentException("replica chain does not link");
+            }
+            int next = JournalChain.link(rolling, record.line());
+            if (next != record.chain()) {
+                throw new IllegalArgumentException("replica checksum does not match");
+            }
+            int size = utf8Length(record.line());
+            copies[i] = new ReplicaRecord(
+                    record.index(),
+                    record.ringSequence(),
+                    record.previousChain(),
+                    record.chain(),
+                    record.line(),
+                    size
+            );
+            counted += size;
+            rolling = next;
+        }
+        if (rolling != chain) {
+            throw new IllegalArgumentException("replica chain does not match the tip");
+        }
+        if (lineBytes < counted) {
+            throw new IllegalArgumentException("replica byte count is short");
+        }
+        for (ReplicaRecord copy : copies) {
+            retained[slot(copy.index())] = copy;
+        }
+        this.confirmed = confirmed;
+        this.chain = chain;
+        this.bytes = lineBytes;
+        this.floor = first;
         publish();
     }
 
