@@ -2,7 +2,7 @@
 
 A small LMAX-style trading system: a single-threaded in-memory matching engine, a REST order-entry API, a market-data WebSocket, and a web trading screen. The engine is deterministic. The same orders, replayed in the same order, produce the same trades, ids, and positions. Clocks never enter the match.
 
-This is a learning system. It has no authentication. The book and the journal live in memory; a restart forgets both.
+This is a learning system. It has no authentication. With no journal directory the book and the log live in memory, and a restart forgets both. The default process writes them under `data/exchange` and, on the next start, loads the newest snapshot whose suffix is still in the file.
 
 ## Roadmap
 
@@ -25,7 +25,7 @@ This is a learning system. It has no authentication. The book and the journal li
 
 ### Event sourcing
 
-- [ ] Append-only journal and deterministic replay
+- [x] Append-only journal and deterministic replay
 - [x] Snapshots and recovery
 - [x] Admin view for journal replay and snapshots
 
@@ -57,7 +57,7 @@ Orders are claimed on a multi-producer input ring and applied by one business-lo
 
 ```bash
 cd backend && ./gradlew test
-cd backend && ./gradlew run          # HTTP on 8080, websocket on 8081
+cd backend && ./gradlew run          # HTTP on 8080, websocket on 8081, journal in data/exchange
 cd frontend && npm ci && npm test
 cd frontend && npm run dev           # http://localhost:5173, proxies /api, /health, and /ws
 ```
@@ -87,6 +87,7 @@ Continuous integration runs both test suites, and the frontend production build,
 | GET | `/api/v1/snapshots` | Snapshot ring, newest first. This read does not enter the input ring |
 | GET | `/api/v1/snapshots/{id}` | One image: orders, positions, resting ids, and the retained tape |
 | GET | `/api/v1/snapshots/{id}/check` | Rebuild the live book from that image and the journal lines after it |
+| GET | `/api/v1/durability` | File cursors, the recovery, and the newest sealed lines. This read does not enter the input ring |
 | GET | `/api/v1/positions?account=TAKER` | Net positions, open cost, mark, and pnl |
 | GET | `/ws/v1/market` | WebSocket market-data feed on the websocket port |
 
@@ -94,7 +95,7 @@ Prices are decimal strings (`"65000.00"`). Sides, types, and time-in-force value
 
 Two accounts exist: `DESK` and `TAKER`. Sample liquidity rests on `DESK`. The ticket defaults to `TAKER`, so a take shows a long on one account and a short on the other. A fill on a single account nets, including a self-trade, and the aggressor leg is applied first. Realized and unrealized pnl are integer tick-times-lot amounts, formatted with the instrument scale. The mark is the truncated mid when both sides are present, otherwise the only side, otherwise the last trade.
 
-The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. A strip under the header polls `GET /api/v1/ingress` and draws the input ring: claim cursor, published cursor, consumer sequence, and a meter of free, claimed, and published slots. A second strip polls `GET /api/v1/journal` and lists the newest commands. Replay asks `GET /api/v1/journal/replay` to check that a fresh engine still produces the sealed order ids, trade ids, rejects, and faults. A third strip polls `GET /api/v1/replication` and shows the replica cursor beside that chain: confirmed count, both checksums, and the newest line the replica stored. Under that line it polls `GET /api/v1/unmarshal` and prints the command decoded from those bytes: side, quantity, symbol, price, and account, or the cancel id. When the line and the object on the ring disagree, the row names the field. A fourth strip polls `GET /api/v1/output` and draws the output ring the same way as the input ring: claim cursor, published cursor, marshaller sequence, and a meter of free, claimed, and published slots. The counters are markets, snapshots, unsubscribes, messages handed to sockets, faults, and parks. The last publication can sit ahead of the marshaller. That read does not enter the input ring. A fifth strip sits under the journal. Take snapshot captures the book, the positions, and the id cursors at the sealed journal index and keeps the newest eight images. Check recovery installs that image on a fresh engine, applies the journal lines after the index, and says whether that book matches the live one. When the retained window still starts at the first command, the same check rebuilds the image from those lines. A snapshot older than a dropped prefix cannot be recovered, and the row says the index is behind the window. Listing the ring does not enter the input ring. The check does, because it reads the live book. The journal, the replica, the output ring, and the snapshots are the memory of this process. They are not files, and a restart forgets all four. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
+The trading screen subscribes to `ws://<host>/ws/v1/market` (the dev server proxies `/ws` to port 8081). The socket sends a snapshot, then `book`, `trade`, `execution`, and `position` messages. Click a price to load the opposite side of the ticket: lifting an ask prepares a buy, hitting a bid prepares a sell. A strip under the header polls `GET /api/v1/ingress` and draws the input ring: claim cursor, published cursor, consumer sequence, and a meter of free, claimed, and published slots. A second strip polls `GET /api/v1/journal` and lists the newest commands. Replay asks `GET /api/v1/journal/replay` to check that a fresh engine still produces the sealed order ids, trade ids, rejects, and faults. A third strip polls `GET /api/v1/replication` and shows the replica cursor beside that chain: confirmed count, both checksums, and the newest line the replica stored. Under that line it polls `GET /api/v1/unmarshal` and prints the command decoded from those bytes: side, quantity, symbol, price, and account, or the cancel id. When the line and the object on the ring disagree, the row names the field. A fourth strip polls `GET /api/v1/output` and draws the output ring the same way as the input ring: claim cursor, published cursor, marshaller sequence, and a meter of free, claimed, and published slots. The counters are markets, snapshots, unsubscribes, messages handed to sockets, faults, and parks. The last publication can sit ahead of the marshaller. That read does not enter the input ring. A fifth strip sits under the journal. Take snapshot captures the book, the positions, and the id cursors at the sealed journal index and keeps the newest eight images. Check recovery installs that image on a fresh engine, applies the journal lines after the index, and says whether that book matches the live one. When the retained window still starts at the first command, the same check rebuilds the image from those lines. A snapshot older than a dropped prefix cannot be recovered, and the row says the index is behind the window. Listing the ring does not enter the input ring. The check does, because it reads the live book. The replica and the output ring are the memory of this process. The journal and the snapshots are too, unless the process was given a directory. The default is `data/exchange`. `JOURNAL_DIR` or `--journal-dir` selects another one, and `off` keeps the log in memory. On startup the process loads the newest snapshot whose suffix is still in the file, applies only those later lines, and continues. A log that still begins at the first command is replayed on its own. A dropped prefix with no covering snapshot refuses to start, so the book cannot issue ids the log has already used. A torn tail is discarded. A complete line that does not link is left on disk and startup fails. The command inside each frame is still the journal line. `GET /api/v1/durability` reads that cursor without entering the input ring. The trading screen lists the newest sealed lines under the snapshots and says which image this process installed. `WS_PORT` or `--ws-port` selects the socket. It defaults to the HTTP port plus one.
 
 `./gradlew jmh` runs a one-level take (`exchange.perf.MatchingBenchmark`). CI does not run it, and this repo does not publish a latency number yet. See `docs/architecture.md` for the threading model and the disruptor seam.
 
