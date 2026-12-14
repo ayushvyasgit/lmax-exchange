@@ -7,6 +7,7 @@ import { IngressStrip } from "./components/IngressStrip";
 import { OutputStrip } from "./components/OutputStrip";
 import { JournalStrip } from "./components/JournalStrip";
 import { ReplicaStrip } from "./components/ReplicaStrip";
+import { DurableStrip } from "./components/DurableStrip";
 import { SnapshotStrip } from "./components/SnapshotStrip";
 import { OrderBook } from "./components/OrderBook";
 import { OrderTicket, type TicketValue } from "./components/OrderTicket";
@@ -18,6 +19,7 @@ import type { Account, Instrument, PlaceOrderRequest, PlaceOrderResponse, Side }
 import { useIngress } from "./useIngress";
 import { useOutput } from "./useOutput";
 import { useJournal } from "./useJournal";
+import { useDurability } from "./useDurability";
 import { useSnapshots } from "./useSnapshots";
 import { useMarket } from "./useMarket";
 import { useReplica } from "./useReplica";
@@ -68,6 +70,7 @@ export function App({
   const output = useOutput(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const journal = useJournal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const snapshots = useSnapshots(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
+  const durable = useDurability(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const replica = useReplica(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const decoded = useUnmarshal(client, pollMs > 0 ? Math.min(pollMs, 500) : 0);
   const { book, trades, orders, positions, reports, health, reload } = useMarket(
@@ -233,6 +236,7 @@ export function App({
         onTake={() => void snapshots.take()}
         onCheck={() => void snapshots.checkNow()}
       />
+      <DurableStrip status={durable.status} error={durable.error} />
       <ReplicaStrip
         status={replica.status}
         error={replica.error ?? decoded.error}

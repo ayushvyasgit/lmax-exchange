@@ -367,6 +367,43 @@ export interface SnapshotCheck {
   mismatches: SnapshotMismatch[];
 }
 
+/** One sealed line in the durable file. Entries on the status are newest first. */
+export interface DurableEntry {
+  index: number;
+  chain: string;
+  line: string;
+  applied: boolean;
+  orderId: number;
+}
+
+/**
+ * The journal file and the snapshot files beside it.
+ * `enabled` is false when this process keeps the log in memory only.
+ * `genesis` means the process replayed from the first line.
+ * A positive `recoverySnapshotId` means it installed that image and applied the later lines.
+ */
+export interface DurableStatus {
+  enabled: boolean;
+  directory: string;
+  appended: number;
+  firstIndex: number;
+  dropped: number;
+  bytes: number;
+  chain: string;
+  snapshots: number;
+  tornSnapshots: number;
+  newestSnapshotId: number;
+  newestSnapshotIndex: number;
+  recoverySnapshotId: number;
+  recoveryIndex: number;
+  suffixApplied: number;
+  suffixMatched: number;
+  genesis: boolean;
+  tornBytes: number;
+  fault: string | null;
+  entries: DurableEntry[];
+}
+
 export interface UnmarshalStatus {
   decoded: number;
   rejected: number;

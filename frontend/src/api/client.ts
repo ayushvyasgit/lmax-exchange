@@ -9,6 +9,7 @@ import type {
   BookSnapshot,
   JournalSnapshot,
   OutputStatus,
+  DurableStatus,
   SnapshotCatalog,
   SnapshotCheck,
   PlaceOrderResponse,
@@ -54,6 +55,7 @@ export interface ExchangeApi {
   takeSnapshot(): Promise<BookSnapshot>;
   snapshot(id: number): Promise<BookSnapshot>;
   checkSnapshot(id: number): Promise<SnapshotCheck>;
+  durability(): Promise<DurableStatus>;
   replication(limit?: number): Promise<ReplicationStatus>;
   unmarshal(): Promise<UnmarshalStatus>;
 }
@@ -126,6 +128,7 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
     takeSnapshot: () => request("/api/v1/snapshots", { method: "POST" }, [201]),
     snapshot: (id) => request(`/api/v1/snapshots/${id}`, undefined, [200]),
     checkSnapshot: (id) => request(`/api/v1/snapshots/${id}/check`, undefined, [200]),
+    durability: () => request("/api/v1/durability", undefined, [200]),
     replication: (limit = 8) => request(`/api/v1/replication?limit=${limit}`, undefined, [200]),
     unmarshal: () => request("/api/v1/unmarshal", undefined, [200]),
   };

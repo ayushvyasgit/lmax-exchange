@@ -268,6 +268,41 @@ button { cursor: pointer; }
 
 .snapshot-bad { color: var(--sell); }
 
+.durable {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1fr) minmax(220px, 320px);
+  gap: 6px 16px;
+  align-items: start;
+  padding: 8px 16px;
+  border-bottom: 1px solid var(--line);
+  background: #10140f;
+}
+
+.durable h2 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.durable p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+.durable-table { max-height: 96px; overflow: auto; min-width: 0; }
+
+.durable table { font-size: 12px; }
+
+.durable th, .durable td { padding: 4px 8px; }
+
+.durable td:last-child { font-family: var(--mono); }
+
+.durable tr.fault td { color: var(--sell); }
+
+.durable-empty { margin: 0; color: var(--muted); font-size: 12px; }
+
+.durable-note, .durable-bad { margin: 0; font-size: 12px; }
+
+.durable-bad { color: var(--sell); }
+
 .replica {
   display: grid;
   grid-template-columns: minmax(180px, 240px) minmax(0, 1fr) minmax(220px, 320px);
@@ -546,7 +581,7 @@ td.sell { color: var(--sell); }
   body { overflow: auto; }
   .pit { height: auto; min-height: 100vh; overflow: visible; }
   .rail { flex-wrap: wrap; }
-  .ingress, .output, .journal, .snapshot, .replica { grid-template-columns: 1fr; }
+  .ingress, .output, .journal, .snapshot, .durable, .replica { grid-template-columns: 1fr; }
   .workspace {
     grid-template-columns: 1fr;
     grid-template-rows: none;

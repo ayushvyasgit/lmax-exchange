@@ -222,6 +222,41 @@ describe("createHttpClient", () => {
     await expect(client.checkSnapshot(4)).resolves.toMatchObject({ agrees: true, suffixApplied: 0 });
   });
 
+  it("reads the durable cursor without posting", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      expect(String(input)).toBe("http://exchange.test/api/v1/durability");
+      expect(init?.method).toBeUndefined();
+      return jsonResponse(200, {
+        enabled: true,
+        directory: "data/exchange",
+        appended: 4,
+        firstIndex: 1,
+        dropped: 0,
+        bytes: 900,
+        chain: "abc12345",
+        snapshots: 1,
+        tornSnapshots: 0,
+        newestSnapshotId: 2,
+        newestSnapshotIndex: 3,
+        recoverySnapshotId: 2,
+        recoveryIndex: 3,
+        suffixApplied: 1,
+        suffixMatched: 1,
+        genesis: false,
+        tornBytes: 0,
+        fault: null,
+        entries: [{ index: 4, chain: "abc12345", line: "CANCEL 4", applied: true, orderId: 4 }],
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.durability()).resolves.toMatchObject({
+      enabled: true,
+      appended: 4,
+      recoverySnapshotId: 2,
+      entries: [{ line: "CANCEL 4" }],
+    });
+  });
+
   it("reads the output ring cursors", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe("http://exchange.test/api/v1/output");
