@@ -26,7 +26,7 @@ public final class JournalStage implements IngressHandler, IngressObserver {
     @Override
     public void onEvent(IngressEvent event, long sequence) {
         if (sink != null && sink.faulted()) {
-            throw new IllegalStateException("durable journal is closed");
+            throw new JournalClosedException();
         }
         journal.append(event, sequence);
     }

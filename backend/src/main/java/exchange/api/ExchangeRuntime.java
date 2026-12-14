@@ -6,6 +6,7 @@ import exchange.engine.EngineGateway;
 import exchange.engine.MatchingEngine;
 
 import java.io.IOException;
+import java.nio.file.Path;
 
 /**
  * The HTTP API and the market-data socket, sharing one business-logic thread.
@@ -18,10 +19,18 @@ public final class ExchangeRuntime implements AutoCloseable {
     private final MarketDataHub hub;
 
     public static ExchangeRuntime start(int httpPort, int wsPort) throws IOException {
+        return start(httpPort, wsPort, null);
+    }
+
+    /**
+     * {@code journalDir} is the durable journal and snapshot directory.
+     * Null keeps both in memory, which is what the tests use.
+     */
+    public static ExchangeRuntime start(int httpPort, int wsPort, Path journalDir) throws IOException {
         MatchingEngine engine = MatchingEngine.withDefaults();
         MarketDataHub hub = new MarketDataHub();
         engine.setMarketListener(hub.listener());
-        EngineGateway gateway = new EngineGateway(engine);
+        EngineGateway gateway = journalDir == null ? new EngineGateway(engine) : EngineGateway.open(engine, journalDir);
         ExchangeHttpServer http = null;
         try {
             http = ExchangeHttpServer.startShared(httpPort, gateway, hub::status);

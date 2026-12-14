@@ -1,5 +1,6 @@
 package exchange.api;
 
+import java.nio.file.Path;
 import java.util.concurrent.CountDownLatch;
 
 /** Process entry point. {@code PORT} or {@code --port} selects the listen port. */
@@ -10,8 +11,11 @@ public final class ExchangeApplication {
     public static void main(String[] args) throws Exception {
         int httpPort = resolvePort(args, System.getenv("PORT"));
         int wsPort = resolveWsPort(args, System.getenv("WS_PORT"), httpPort);
-        ExchangeRuntime runtime = ExchangeRuntime.start(httpPort, wsPort);
-        System.out.println("LMAX exchange listening on " + runtime.httpPort() + " (websocket " + runtime.wsPort() + ")");
+        Path journalDir = resolveJournalDir(args, System.getenv("JOURNAL_DIR"));
+        ExchangeRuntime runtime = ExchangeRuntime.start(httpPort, wsPort, journalDir);
+        String journal = journalDir == null ? "memory" : journalDir.toString();
+        System.out.println("LMAX exchange listening on " + runtime.httpPort()
+                + " (websocket " + runtime.wsPort() + ", journal " + journal + ")");
         CountDownLatch stopped = new CountDownLatch(1);
         Runtime.getRuntime().addShutdownHook(new Thread(() -> {
             runtime.close();
@@ -63,6 +67,31 @@ public final class ExchangeApplication {
             throw new IllegalArgumentException("websocket port must differ from the http port");
         }
         return port;
+    }
+
+    /**
+     * {@code JOURNAL_DIR} or {@code --journal-dir} selects the durable directory.
+     * The default is {@code data/exchange}. {@code off} keeps the log in memory.
+     */
+    static Path resolveJournalDir(String[] args, String env) {
+        String chosen = "data/exchange";
+        if (env != null && !env.isBlank()) {
+            chosen = env.trim();
+        }
+        if (args != null) {
+            for (int i = 0; i < args.length; i++) {
+                if ("--journal-dir".equals(args[i])) {
+                    if (i + 1 >= args.length) {
+                        throw new IllegalArgumentException("--journal-dir needs a value");
+                    }
+                    chosen = args[++i];
+                }
+            }
+        }
+        if (chosen.equals("off") || chosen.equals("-")) {
+            return null;
+        }
+        return Path.of(chosen);
     }
 
     private static int parsePort(String text) {

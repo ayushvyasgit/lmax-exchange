@@ -3,6 +3,8 @@ package exchange.api;
 import exchange.api.dto.AccountDto;
 import exchange.api.dto.DecodedCommandDto;
 import exchange.api.dto.DepthDto;
+import exchange.api.dto.DurableDto;
+import exchange.api.dto.DurableEntryDto;
 import exchange.api.dto.ExecutionReportDto;
 import exchange.api.dto.InstrumentDto;
 import exchange.api.dto.JournalDto;
@@ -33,6 +35,7 @@ import exchange.domain.Order;
 import exchange.domain.Position;
 import exchange.domain.Price;
 import exchange.domain.Trade;
+import exchange.durability.DurableStatus;
 import exchange.engine.MatchResult;
 import exchange.journal.Journal;
 import exchange.journal.JournalChain;
@@ -459,6 +462,40 @@ public final class ViewMapper {
                 outcome == null ? null : outcome.faultMessage(),
                 record.line(),
                 JournalChain.hex(record.chain())
+        );
+    }
+
+    public DurableDto durability(DurableStatus status) {
+        List<DurableEntryDto> entries = new ArrayList<>();
+        for (DurableStatus.Entry entry : status.entries()) {
+            entries.add(new DurableEntryDto(
+                    entry.index(),
+                    entry.chain(),
+                    entry.line(),
+                    entry.applied(),
+                    entry.orderId()
+            ));
+        }
+        return new DurableDto(
+                status.enabled(),
+                status.directory(),
+                status.appended(),
+                status.firstIndex(),
+                status.dropped(),
+                status.bytes(),
+                status.chain(),
+                status.snapshots(),
+                status.tornSnapshots(),
+                status.newestSnapshotId(),
+                status.newestSnapshotIndex(),
+                status.recoverySnapshotId(),
+                status.recoveryIndex(),
+                status.suffixApplied(),
+                status.suffixMatched(),
+                status.genesis(),
+                status.tornBytes(),
+                status.fault(),
+                List.copyOf(entries)
         );
     }
 

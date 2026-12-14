@@ -17,10 +17,12 @@ import exchange.domain.OrderType;
 import exchange.domain.Price;
 import exchange.domain.PriceFormatException;
 import exchange.domain.TimeInForce;
+import exchange.durability.DurableException;
 import exchange.engine.EngineGateway;
 import exchange.engine.MatchResult;
 import exchange.engine.MatchingEngine;
 import exchange.engine.MatchingException;
+import exchange.journal.JournalClosedException;
 import exchange.output.OutputStatus;
 import exchange.replicate.ReplicationException;
 import exchange.snapshot.ExchangeSnapshot;
@@ -193,6 +195,14 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 snapshots(exchange, method, path);
                 return;
             }
+            if ("/api/v1/durability".equals(path)) {
+                if (!"GET".equals(method)) {
+                    methodNotAllowed(exchange);
+                    return;
+                }
+                writeJson(exchange, 200, views.durability(gateway.durability()));
+                return;
+            }
             if ("/api/v1/accounts".equals(path)) {
                 if (!"GET".equals(method)) {
                     methodNotAllowed(exchange);
@@ -273,6 +283,8 @@ public final class ExchangeHttpServer implements AutoCloseable {
             writeError(exchange, 404, "UNKNOWN_SNAPSHOT", ex.getMessage());
         } catch (ReplicationException ex) {
             writeError(exchange, 503, ex.reason().name(), ex.getMessage());
+        } catch (DurableException | JournalClosedException ex) {
+            writeError(exchange, 503, "DURABLE", ex.getMessage());
         } catch (UnmarshalException ex) {
             writeError(exchange, 409, ex.reason().name(), ex.getMessage());
         } catch (Exception ex) {

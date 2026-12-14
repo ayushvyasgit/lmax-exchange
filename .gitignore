@@ -11,3 +11,4 @@ frontend/.vite/
 .DS_Store
 *.iml
 *.class
+data/
