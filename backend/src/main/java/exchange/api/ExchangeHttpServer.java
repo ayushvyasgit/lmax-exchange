@@ -5,13 +5,16 @@ import com.sun.net.httpserver.Headers;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpServer;
 import exchange.api.dto.ErrorDto;
+import exchange.api.dto.LatencyReportDto;
 import exchange.api.dto.OrderDto;
 import exchange.api.dto.PlaceOrderRequest;
 import exchange.api.dto.PositionDto;
 import exchange.api.dto.PositionsDto;
-import exchange.domain.Position;
+import exchange.api.dto.ProbeRequest;
 import exchange.domain.Instrument;
+import exchange.domain.InstrumentRegistry;
 import exchange.domain.NewOrder;
+import exchange.domain.Position;
 import exchange.domain.OrderStatus;
 import exchange.domain.OrderType;
 import exchange.domain.Price;
@@ -24,6 +27,9 @@ import exchange.engine.MatchingEngine;
 import exchange.engine.MatchingException;
 import exchange.journal.JournalClosedException;
 import exchange.output.OutputStatus;
+import exchange.perf.LatencyProbes;
+import exchange.perf.ProbeBusyException;
+import exchange.perf.ProbePlan;
 import exchange.replicate.ReplicationException;
 import exchange.snapshot.ExchangeSnapshot;
 import exchange.snapshot.SnapshotMissingException;
@@ -55,6 +61,7 @@ public final class ExchangeHttpServer implements AutoCloseable {
     private final EngineGateway gateway;
     private final boolean ownsGateway;
     private final Supplier<OutputStatus> output;
+    private final LatencyProbes probes = new LatencyProbes();
     private final ViewMapper views = new ViewMapper();
 
     public static ExchangeHttpServer start(int port) throws IOException {
@@ -201,6 +208,10 @@ public final class ExchangeHttpServer implements AutoCloseable {
                     return;
                 }
                 writeJson(exchange, 200, views.durability(gateway.durability()));
+                return;
+            }
+            if ("/api/v1/latency".equals(path)) {
+                latency(exchange, method);
                 return;
             }
             if ("/api/v1/accounts".equals(path)) {
@@ -362,6 +373,46 @@ public final class ExchangeHttpServer implements AutoCloseable {
         writeJson(exchange, 200, views.snapshot(shot, gateway.instruments()));
     }
 
+    /**
+     * The report is the last private probe. GET does not enter the live ring.
+     * POST starts another private probe and returns before that probe finishes.
+     */
+    private void latency(HttpExchange exchange, String method) throws IOException {
+        if ("GET".equals(method)) {
+            writeJson(exchange, 200, LatencyReportDto.of(probes.latest(), probes.running()));
+            return;
+        }
+        if (!"POST".equals(method)) {
+            methodNotAllowed(exchange);
+            return;
+        }
+        ProbePlan plan = probePlan(readBytes(exchange));
+        if (InstrumentRegistry.defaults().find(plan.symbol()).isEmpty()) {
+            throw new MatchingException(
+                    MatchingException.Code.UNKNOWN_INSTRUMENT,
+                    "unknown symbol " + plan.symbol()
+            );
+        }
+        try {
+            probes.start(plan);
+        } catch (ProbeBusyException busy) {
+            writeError(exchange, 409, "PROBE_BUSY", busy.getMessage());
+            return;
+        }
+        writeJson(exchange, 202, LatencyReportDto.of(probes.latest(), probes.running()));
+    }
+
+    private static ProbePlan probePlan(byte[] body) throws IOException {
+        if (body.length == 0) {
+            return ProbePlan.defaults();
+        }
+        ProbeRequest request = Json.mapper().readValue(body, ProbeRequest.class);
+        if (request == null) {
+            return ProbePlan.defaults();
+        }
+        return request.plan();
+    }
+
     private void journal(HttpExchange exchange) throws IOException {
         Map<String, String> query = query(exchange);
         int limit = intParam(query, "limit", 40, 1, 200);
@@ -481,6 +532,14 @@ public final class ExchangeHttpServer implements AutoCloseable {
     }
 
     private static byte[] readBody(HttpExchange exchange) throws IOException {
+        byte[] body = readBytes(exchange);
+        if (body.length == 0) {
+            throw new IllegalArgumentException("request body is required");
+        }
+        return body;
+    }
+
+    private static byte[] readBytes(HttpExchange exchange) throws IOException {
         try (InputStream in = exchange.getRequestBody()) {
             ByteArrayOutputStream out = new ByteArrayOutputStream();
             byte[] buffer = new byte[1024];
@@ -494,9 +553,6 @@ public final class ExchangeHttpServer implements AutoCloseable {
                 if (read > 0) {
                     out.write(buffer, 0, read);
                 }
-            }
-            if (total == 0) {
-                throw new IllegalArgumentException("request body is required");
             }
             return out.toByteArray();
         }
