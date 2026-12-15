@@ -303,6 +303,75 @@ button { cursor: pointer; }
 
 .durable-bad { color: var(--sell); }
 
+.latency {
+  display: grid;
+  grid-template-columns: minmax(180px, 260px) minmax(0, 1.4fr) minmax(220px, 320px);
+  gap: 6px 16px;
+  align-items: start;
+  padding: 8px 16px 10px;
+  border-bottom: 1px solid var(--line);
+  background: #14160f;
+}
+
+.latency h2 {
+  margin: 0;
+  font-size: 12px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.latency p { margin: 2px 0 0; color: var(--muted); font-size: 12px; }
+
+.latency .measure {
+  margin-top: 8px;
+  padding: 6px 12px;
+  border: 1px solid var(--line);
+  background: #121814;
+  border-radius: 10px;
+}
+
+.latency .measure:disabled { opacity: 0.6; cursor: progress; }
+
+.latency-table { max-height: 132px; overflow: auto; min-width: 0; }
+
+.latency table { font-size: 12px; }
+
+.latency th, .latency td { padding: 4px 8px; }
+
+.latency td button {
+  background: none;
+  border: 0;
+  padding: 0;
+  color: inherit;
+  font: inherit;
+}
+
+.latency tr.here td { background: rgba(224, 177, 90, 0.08); }
+
+.latency tr.fault td { color: var(--sell); }
+
+.latency-empty { margin: 0; color: var(--muted); font-size: 12px; }
+
+.latency-bars {
+  display: flex;
+  align-items: flex-end;
+  gap: 3px;
+  height: 48px;
+  margin-top: 8px;
+}
+
+.latency-bars i {
+  display: block;
+  flex: 1 1 0;
+  min-width: 4px;
+  background: var(--gold);
+  border-radius: 1px 1px 0 0;
+}
+
+.latency-note, .latency-bad { margin: 6px 0 0; font-size: 12px; }
+
+.latency-bad { color: var(--sell); }
+
 .replica {
   display: grid;
   grid-template-columns: minmax(180px, 240px) minmax(0, 1fr) minmax(220px, 320px);
@@ -581,7 +650,7 @@ td.sell { color: var(--sell); }
   body { overflow: auto; }
   .pit { height: auto; min-height: 100vh; overflow: visible; }
   .rail { flex-wrap: wrap; }
-  .ingress, .output, .journal, .snapshot, .durable, .replica { grid-template-columns: 1fr; }
+  .ingress, .output, .journal, .snapshot, .durable, .replica, .latency { grid-template-columns: 1fr; }
   .workspace {
     grid-template-columns: 1fr;
     grid-template-rows: none;

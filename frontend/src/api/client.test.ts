@@ -257,6 +257,38 @@ describe("createHttpClient", () => {
     });
   });
 
+  it("reads the latency report and starts a private probe", async () => {
+    const fetchImpl = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      expect(url).toBe("http://exchange.test/api/v1/latency");
+      if (init?.method === "POST") {
+        expect(JSON.parse(String(init.body))).toEqual({ iterations: 200, warmup: 20, symbol: "BTC-USD" });
+        return jsonResponse(202, { ran: false, running: true, ok: false, symbol: "", paths: [] });
+      }
+      return jsonResponse(200, {
+        ran: true,
+        running: false,
+        ok: true,
+        symbol: "BTC-USD",
+        warmup: 20,
+        iterations: 200,
+        measuredAtMillis: 9,
+        totalElapsedNanos: 1000,
+        fault: null,
+        paths: [{ kind: "TAKE", p99Nanos: 12500, throughput: 50000, samples: 200, ok: true }],
+      });
+    });
+    const client = createHttpClient(fetchImpl, "http://exchange.test");
+    await expect(client.latency()).resolves.toMatchObject({
+      ran: true,
+      symbol: "BTC-USD",
+      paths: [{ kind: "TAKE", throughput: 50000 }],
+    });
+    await expect(client.measureLatency({ iterations: 200, warmup: 20, symbol: "BTC-USD" })).resolves.toMatchObject({
+      running: true,
+    });
+  });
+
   it("reads the output ring cursors", async () => {
     const fetchImpl = vi.fn(async (input: RequestInfo | URL) => {
       expect(String(input)).toBe("http://exchange.test/api/v1/output");

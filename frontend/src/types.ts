@@ -413,3 +413,58 @@ export interface UnmarshalStatus {
   lastRejectIndex: number;
   command: DecodedCommand | null;
 }
+
+export type PathKind = "MATCH" | "READ" | "REST" | "TAKE" | "CANCEL";
+
+/** One occupied latency bucket. `lowerNanos` is inclusive. */
+export interface LatencyBucket {
+  lowerNanos: number;
+  upperNanos: number;
+  count: number;
+}
+
+/**
+ * One timed path. Percentiles are nanoseconds. Throughput is iterations
+ * per second over that path's measurement loop.
+ */
+export interface PathReport {
+  kind: PathKind;
+  samples: number;
+  elapsedNanos: number;
+  throughput: number;
+  minNanos: number;
+  maxNanos: number;
+  meanNanos: number;
+  p50Nanos: number;
+  p90Nanos: number;
+  p99Nanos: number;
+  p999Nanos: number;
+  fills: number;
+  failures: number;
+  ok: boolean;
+  fault: string | null;
+  buckets: LatencyBucket[];
+}
+
+/**
+ * The latest private probe. `running` means a later probe has not finished.
+ * `ran` is false until the first probe returns. The live book is not in this report.
+ */
+export interface LatencyReport {
+  ran: boolean;
+  running: boolean;
+  ok: boolean;
+  symbol: string;
+  warmup: number;
+  iterations: number;
+  measuredAtMillis: number;
+  totalElapsedNanos: number;
+  fault: string | null;
+  paths: PathReport[];
+}
+
+export interface ProbeRequest {
+  iterations?: number;
+  warmup?: number;
+  symbol?: string;
+}

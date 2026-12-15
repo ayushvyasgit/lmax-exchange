@@ -241,6 +241,19 @@ function client(overrides: Partial<ExchangeApi> = {}): ExchangeApi {
         line: "ENTER 7:BTC-USD BUY LIMIT GTC 9900 2 4:desk 4:DESK",
       },
     })),
+    latency: vi.fn(async () => ({
+      ran: false,
+      running: false,
+      ok: false,
+      symbol: "",
+      warmup: 0,
+      iterations: 0,
+      measuredAtMillis: 0,
+      totalElapsedNanos: 0,
+      fault: null,
+      paths: [],
+    })),
+    measureLatency: vi.fn(),
     durability: vi.fn(async () => ({
       enabled: true,
       directory: "data/exchange",
@@ -305,6 +318,7 @@ describe("App", () => {
     expect(screen.getByRole("region", { name: "Replica" })).toHaveTextContent(
       "Decoded #1 BUY 2 BTC-USD @ 99.00 LIMIT GTC · DESK · desk · matches this line",
     );
+    expect(screen.getByRole("region", { name: "Latency" })).toHaveTextContent("No report yet.");
   });
 
   it("keeps the book when the ring cannot be read", async () => {

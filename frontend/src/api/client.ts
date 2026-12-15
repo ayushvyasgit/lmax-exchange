@@ -10,6 +10,8 @@ import type {
   JournalSnapshot,
   OutputStatus,
   DurableStatus,
+  LatencyReport,
+  ProbeRequest,
   SnapshotCatalog,
   SnapshotCheck,
   PlaceOrderResponse,
@@ -56,6 +58,8 @@ export interface ExchangeApi {
   snapshot(id: number): Promise<BookSnapshot>;
   checkSnapshot(id: number): Promise<SnapshotCheck>;
   durability(): Promise<DurableStatus>;
+  latency(): Promise<LatencyReport>;
+  measureLatency(request: ProbeRequest): Promise<LatencyReport>;
   replication(limit?: number): Promise<ReplicationStatus>;
   unmarshal(): Promise<UnmarshalStatus>;
 }
@@ -129,6 +133,9 @@ export function createHttpClient(fetchImpl: FetchLike = fetch, root = import.met
     snapshot: (id) => request(`/api/v1/snapshots/${id}`, undefined, [200]),
     checkSnapshot: (id) => request(`/api/v1/snapshots/${id}/check`, undefined, [200]),
     durability: () => request("/api/v1/durability", undefined, [200]),
+    latency: () => request("/api/v1/latency", undefined, [200]),
+    measureLatency: (body) =>
+      request("/api/v1/latency", { method: "POST", body: JSON.stringify(body) }, [202]),
     replication: (limit = 8) => request(`/api/v1/replication?limit=${limit}`, undefined, [200]),
     unmarshal: () => request("/api/v1/unmarshal", undefined, [200]),
   };
