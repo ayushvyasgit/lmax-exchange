@@ -243,6 +243,35 @@ class OutputDisruptorTest {
         }
     }
 
+    @Test
+    @Timeout(5)
+    void aFastMarshallerDoesNotClearTheSlotBeforeItIsCounted() {
+        OutputDisruptor output = new OutputDisruptor(OutputHandler.NONE, 8);
+        try {
+            MatchingEngine engine = MatchingEngine.withDefaults();
+            engine.setMarketListener(output);
+            for (int i = 0; i < 200; i++) {
+                engine.submit(new NewOrder(
+                        "BTC-USD",
+                        Side.BUY,
+                        OrderType.LIMIT,
+                        TimeInForce.GTC,
+                        6_400_000L,
+                        1,
+                        null,
+                        "DESK"
+                ));
+            }
+            output.awaitIdle(2, TimeUnit.SECONDS);
+            assertEquals(200L, output.status().markets());
+            assertEquals(200L, output.status().published());
+            assertEquals("MARKET", output.status().lastKind());
+            assertEquals("BTC-USD", output.status().lastSymbol());
+        } finally {
+            output.close();
+        }
+    }
+
     private static void await(CountDownLatch latch) {
         try {
             if (!latch.await(3, TimeUnit.SECONDS)) {

@@ -127,7 +127,10 @@ public final class OutputDisruptor implements MarketListener, AutoCloseable {
         } catch (RuntimeException ex) {
             event.fault(ex.getMessage());
         }
-        ring.publish(sequence);
+        // Count the slot before it is visible. A fast marshaller releases the
+        // publication as soon as it has encoded, and that clear must not race
+        // the tracker read.
         tracker.notePublished(event);
+        ring.publish(sequence);
     }
 }
