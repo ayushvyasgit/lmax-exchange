@@ -80,6 +80,8 @@ The durable strip under that polls `GET /api/v1/durability`. It lists the newest
 
 The replica strip under the journal polls `GET /api/v1/replication?limit=8`. It shows the confirmed index against the primary append count, both checksums, and the newest line the replica stored. That line is the replica's copy, compared with the journal row of the same index. While a command is open and not yet confirmed the chains differ and the strip says it is waiting. A refusal stays on the counters after the log has rewound. The brand line says reports are marshalled off the book. Under the replica line, the screen polls `GET /api/v1/unmarshal` and prints the command that was decoded from that line. A field that disagreed is named there, with the reject count. That read does not enter the ring.
 
+The latency strip under the replica polls `GET /api/v1/latency`. Measure posts a probe for the selected symbol. The probe builds a private engine, so the live book does not move. The table is p50, p99, p99.9, and throughput for the direct take, the read, the rest, the take, and the cancel. The bars are the occupied buckets of the selected path. See `docs/latency.md`.
+
 Sample liquidity is not a special admin endpoint. The UI posts ten good-till-cancel limits on `DESK` around a fixed mid (BTC 65000, ETH 3500, gold 2650) in one-dollar steps, which is a legal gold tick. The ticket defaults to `TAKER`. Client order ids include a nonce so the button can be pressed again.
 
 ## What is deliberately absent
@@ -89,7 +91,7 @@ Sample liquidity is not a special admin endpoint. The UI posts ten good-till-can
 - No self-trade prevention. An account can trade with itself, and the position nets.
 - The market socket carries a trimmed snapshot of the book on each event, not a depth delta.
 - No authentication. Do not expose this process beyond a local demo.
-- JMH is wired, but there is no published latency report. `./gradlew jmh` is not part of CI.
+- The latency report is a single-threaded probe of a private book. It is not a full ring, a slow consumer, or the socket write. `./gradlew jmh` is not part of CI. The report is not on disk.
 
 ## Journal line
 
@@ -101,9 +103,13 @@ The chain link is the IEEE CRC-32 of the previous link, as four big-endian bytes
 
 `journal.log` begins with `DURABLE 1`. A `PREFIX` line, when present, records how many commands fell out of the file and the chain they ended on. Each sealed record is then one `J1` frame. The command is a length-prefixed field inside that frame, so the journal line format above is unchanged. The checksum still covers only that command. The outcome sits after it and is not part of the link. `snapshots/` holds one file per image: the id, the journal index, the chain, and the book in integer ticks. A torn tail, or a snapshot file that does not end at `END`, is discarded. A complete journal line that does not link stays on disk and startup fails.
 
-## Next: a latency report
+## Latency
 
-The matching path has a JMH harness and no published number. The next stage is to time the disruptor path, write the latency and throughput report, and show that report on the trading screen. CI still does not run JMH.
+The probe and the JMH classes time the direct take and the input-ring paths. The contract, the histogram, and the HTTP shape are in `docs/latency.md`. CI still does not run JMH.
+
+## Next: self-trade prevention
+
+An account can trade with itself, and the position nets. The next stage is to reject or suppress that cross in the book, return it on the order ticket, and show it on the blotter. The match stays single-threaded and clock-free.
 
 The gateway tests (`commandsOverlapOnTheCallerSideAndNotInsideTheBook`, `concurrentBidsLandAsOneConsistentBook`, `aFullRingParksProducersUntilTheConsumerMoves`, `theGatewayJournalsTheBookAndAReplayAgrees`, `theBookDoesNotChangeUntilTheReplicaConfirms`, `theBookAppliesTheDecodedCommand`, `aRewrittenClaimIsRejectedAndBothChainsRewind`) describe the property the input ring keeps: many producers, one writer, a consistent book, a journal line and a replica ack before the decode, the decoded command as the one that matches, and no claim past a full ring. The output tests describe the other ring: one publisher, encode off the book, and a market snapshot before any later market event. The book-snapshot tests describe the image: a restored book keeps price-time order, and that image plus the retained suffix equals the live book.
 
