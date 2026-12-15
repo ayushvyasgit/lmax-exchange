@@ -22,9 +22,11 @@ import org.openjdk.jmh.annotations.Warmup;
 import java.util.concurrent.TimeUnit;
 
 /**
- * One-level take against a resting sell. This is a harness, not a published number:
- * run it with {@code ./gradlew jmh} on a quiet machine before writing a latency report.
+ * One-level take against a resting sell. {@code liftOne} reports throughput.
+ * {@code liftOneSample} reports the latency distribution in nanoseconds.
+ * The screen's number comes from {@link PathProbe}, which uses the same take.
  * The resting quantity is large so a short run does not exhaust the level.
+ * Run both with {@code ./gradlew jmh} on a quiet machine. CI does not.
  */
 @BenchmarkMode(Mode.Throughput)
 @OutputTimeUnit(TimeUnit.SECONDS)
@@ -53,6 +55,18 @@ public class MatchingBenchmark {
 
     @Benchmark
     public MatchResult liftOne() {
+        return lift();
+    }
+
+    /** Sample time, in nanoseconds, for the same take. */
+    @Benchmark
+    @BenchmarkMode(Mode.SampleTime)
+    @OutputTimeUnit(TimeUnit.NANOSECONDS)
+    public MatchResult liftOneSample() {
+        return lift();
+    }
+
+    private MatchResult lift() {
         return engine.submit(new NewOrder(
                 "BTC-USD",
                 Side.BUY,
