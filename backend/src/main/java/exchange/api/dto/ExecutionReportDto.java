@@ -4,6 +4,7 @@ import exchange.domain.ExecType;
 import exchange.domain.OrderStatus;
 import exchange.domain.OrderType;
 import exchange.domain.RejectReason;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 
@@ -26,6 +27,8 @@ public record ExecutionReportDto(
         Long tradeId,
         RejectReason rejectReason,
         String text,
-        long sequence
+        long sequence,
+        SelfTradeMode prevention,
+        long preventedQuantity
 ) {
 }

@@ -89,7 +89,9 @@ public final class ViewMapper {
                 order.status(),
                 order.rejectReason(),
                 order.sequence(),
-                order.accountId()
+                order.accountId(),
+                order.prevention(),
+                order.preventedQuantity()
         );
     }
 
@@ -126,7 +128,9 @@ public final class ViewMapper {
                 report.tradeId(),
                 report.rejectReason(),
                 report.text(),
-                report.sequence()
+                report.sequence(),
+                report.prevention(),
+                report.preventedQuantity()
         );
     }
 
@@ -259,7 +263,8 @@ public final class ViewMapper {
                     null,
                     null,
                     command.cancelOrderId(),
-                    command.line()
+                    command.line(),
+                    null
             );
         }
         return new DecodedCommandDto(
@@ -275,7 +280,8 @@ public final class ViewMapper {
                 order.clientOrderId(),
                 order.accountId(),
                 null,
-                command.line()
+                command.line(),
+                order.prevention().name()
         );
     }
 
@@ -461,7 +467,8 @@ public final class ViewMapper {
                 outcome == null ? null : outcome.fault(),
                 outcome == null ? null : outcome.faultMessage(),
                 record.line(),
-                JournalChain.hex(record.chain())
+                JournalChain.hex(record.chain()),
+                order == null ? null : order.prevention().name()
         );
     }
 

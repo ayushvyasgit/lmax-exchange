@@ -30,6 +30,7 @@ public record JournalEntryDto(
         String fault,
         String faultMessage,
         String line,
-        String checksum
+        String checksum,
+        String prevention
 ) {
 }

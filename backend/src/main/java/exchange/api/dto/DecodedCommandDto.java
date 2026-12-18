@@ -18,6 +18,7 @@ public record DecodedCommandDto(
         String clientOrderId,
         String accountId,
         Long cancelOrderId,
-        String line
+        String line,
+        String prevention
 ) {
 }

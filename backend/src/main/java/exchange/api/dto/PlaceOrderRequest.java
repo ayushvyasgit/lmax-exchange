@@ -1,6 +1,7 @@
 package exchange.api.dto;
 
 import exchange.domain.OrderType;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 
@@ -12,6 +13,7 @@ public record PlaceOrderRequest(
         String price,
         Long quantity,
         String clientOrderId,
-        String accountId
+        String accountId,
+        SelfTradeMode prevention
 ) {
 }
