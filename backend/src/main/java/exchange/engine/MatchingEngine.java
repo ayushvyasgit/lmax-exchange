@@ -130,7 +130,9 @@ public final class MatchingEngine {
                 OrderStatus.NEW,
                 null,
                 sequence,
-                accountId
+                accountId,
+                command.prevention(),
+                0
         );
         if (invalid.isPresent()) {
             return storeReject(instrument, incoming.reject(invalid.get()));

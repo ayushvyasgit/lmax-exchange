@@ -2,6 +2,7 @@ package exchange.journal;
 
 import exchange.domain.NewOrder;
 import exchange.domain.OrderType;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 import org.junit.jupiter.api.Test;
@@ -128,10 +129,33 @@ class JournalCodecTest {
         assertFormat("field is truncated", "ENTER 8:BTC");
         assertFormat("field is too long", "ENTER 4097:BTC BUY LIMIT GTC 1 1 - -");
         assertFormat("unknown Side", "ENTER 7:BTC-USD bid LIMIT GTC 1 1 - -");
-        assertFormat("trailing input", "ENTER 7:BTC-USD BUY LIMIT GTC 1 1 - - EXTRA");
+        assertFormat("unknown SelfTradeMode", "ENTER 7:BTC-USD BUY LIMIT GTC 1 1 - - EXTRA");
+        assertFormat("trailing input", "ENTER 7:BTC-USD BUY LIMIT GTC 1 1 - - DECREMENT EXTRA");
         assertFormat("expected a length", "ENTER -BUY LIMIT GTC 1 1 - -");
         assertFormat("number is not canonical", "ENTER 7:BTC-USD BUY LIMIT GTC --1 1 - -");
         assertFormat("number has a leading zero", "ENTER 7:BTC-USD BUY LIMIT GTC 01 1 - -");
+    }
+
+    @Test
+    void anOlderEnterLineAllowsTheTradeAndANamedModeIsKept() {
+        String older = "ENTER 7:BTC-USD BUY LIMIT GTC 6500000 1 3:a:b 4:DESK";
+        NewOrder allowed = JournalCodec.decode(older).order();
+        assertEquals(SelfTradeMode.ALLOW, allowed.prevention());
+        assertEquals(older, JournalCodec.encodeEnter(allowed));
+
+        NewOrder decrement = new NewOrder(
+                "BTC-USD", Side.BUY, OrderType.LIMIT, TimeInForce.GTC, 6_500_000L, 1, "a:b", "DESK", SelfTradeMode.DECREMENT
+        );
+        String line = JournalCodec.encodeEnter(decrement);
+        assertEquals(older + " DECREMENT", line);
+        assertEquals(decrement, JournalCodec.decode(line).order());
+        assertEquals(decrement, JournalCodec.decode(older + " DECREMENT").order());
+
+        NewOrder explicitAllow = new NewOrder(
+                "BTC-USD", Side.BUY, OrderType.LIMIT, TimeInForce.GTC, 6_500_000L, 1, "a:b", "DESK", SelfTradeMode.ALLOW
+        );
+        assertEquals(older, JournalCodec.encodeEnter(explicitAllow));
+        assertEquals(explicitAllow, JournalCodec.decode(older + " ALLOW").order());
     }
 
     @Test

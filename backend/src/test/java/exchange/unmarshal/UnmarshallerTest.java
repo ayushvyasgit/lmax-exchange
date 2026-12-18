@@ -3,6 +3,7 @@ package exchange.unmarshal;
 import exchange.domain.NewOrder;
 import exchange.domain.OrderType;
 import exchange.domain.Price;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 import exchange.ingress.IngressEvent;
@@ -107,6 +108,32 @@ class UnmarshallerTest {
         assertField(claim, retouch(claim.side(), claim.type(), claim.timeInForce(), claim.priceTicks(), claim.quantity(), "", claim.accountId(), claim.symbol()), UnmarshalReject.CLIENT_ORDER_ID, "client order id  does not match the command mine");
         assertField(claim, retouch(claim.side(), claim.type(), claim.timeInForce(), claim.priceTicks(), claim.quantity(), claim.clientOrderId(), "TAKER", claim.symbol()), UnmarshalReject.ACCOUNT, "account TAKER does not match the command DESK");
         assertField(claim, retouch(claim.side(), claim.type(), claim.timeInForce(), claim.priceTicks(), claim.quantity(), claim.clientOrderId(), null, claim.symbol()), UnmarshalReject.ACCOUNT, "account - does not match the command DESK");
+    }
+
+    @Test
+    void preventionIsNamedAfterTheAccountAndAnOlderLineAllowsTheTrade() {
+        NewOrder claim = order(Side.BUY, OrderType.LIMIT, TimeInForce.GTC, 10_000L, 1, "mine", "DESK");
+        assertEquals(SelfTradeMode.ALLOW, claim.prevention());
+        Unmarshaller.requireAgrees(enter(claim), decode(claim));
+
+        NewOrder decrement = new NewOrder(
+                claim.symbol(), claim.side(), claim.type(), claim.timeInForce(), claim.priceTicks(),
+                claim.quantity(), claim.clientOrderId(), claim.accountId(), SelfTradeMode.DECREMENT
+        );
+        Unmarshaller.requireAgrees(enter(decrement), decode(decrement));
+        assertTrue(JournalCodec.encodeEnter(decrement).endsWith(" DECREMENT"));
+        assertField(
+                claim,
+                decrement,
+                UnmarshalReject.PREVENTION,
+                "prevention DECREMENT does not match the command ALLOW"
+        );
+        assertField(
+                decrement,
+                claim,
+                UnmarshalReject.PREVENTION,
+                "prevention ALLOW does not match the command DECREMENT"
+        );
     }
 
     @Test

@@ -76,6 +76,9 @@ public final class Unmarshaller {
             if (!Objects.equals(claim.accountId(), line.accountId())) {
                 return UnmarshalReject.ACCOUNT;
             }
+            if (claim.prevention() != line.prevention()) {
+                return UnmarshalReject.PREVENTION;
+            }
             return null;
         }
         if (cancel) {
@@ -113,6 +116,8 @@ public final class Unmarshaller {
                     + " does not match the command " + text(event.order().clientOrderId());
             case ACCOUNT -> "account " + text(decoded.order().accountId())
                     + " does not match the command " + text(event.order().accountId());
+            case PREVENTION -> "prevention " + text(decoded.order().prevention())
+                    + " does not match the command " + text(event.order().prevention());
             case ORDER_ID -> "order id " + decoded.cancelOrderId() + " does not match the command " + event.orderId();
         };
     }

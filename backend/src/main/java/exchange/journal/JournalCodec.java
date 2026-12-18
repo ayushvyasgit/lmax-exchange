@@ -2,14 +2,17 @@ package exchange.journal;
 
 import exchange.domain.NewOrder;
 import exchange.domain.OrderType;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 
 /**
  * Canonical text of one journal command. The line is ASCII whenever the command is, and a
  * length prefix keeps spaces inside a symbol or a client order id from shifting the next field.
- * {@code -} is a null field. An empty string is {@code 0:}. Replay decodes the line; it does
- * not trust a side copy of the command.
+ * {@code -} is a null field. An empty string is {@code 0:}. A self-trade mode other than
+ * {@link SelfTradeMode#ALLOW} is a trailing token. A line written before that token still
+ * decodes, and it allows the trade. Replay decodes the line; it does not trust a side copy
+ * of the command.
  */
 public final class JournalCodec {
     public static final int MAX_FIELD = 4_096;
@@ -41,6 +44,9 @@ public final class JournalCodec {
         appendField(line, order.clientOrderId());
         line.append(' ');
         appendField(line, order.accountId());
+        if (order.prevention() != SelfTradeMode.ALLOW) {
+            line.append(' ').append(order.prevention().name());
+        }
         return line.toString();
     }
 
@@ -85,8 +91,15 @@ public final class JournalCodec {
         String clientOrderId = cursor.field();
         cursor.space();
         String accountId = cursor.field();
+        SelfTradeMode prevention = SelfTradeMode.ALLOW;
+        if (!cursor.exhausted()) {
+            cursor.space();
+            prevention = enumOf(SelfTradeMode.class, cursor.token());
+        }
         cursor.expectEnd();
-        NewOrder order = new NewOrder(symbol, side, type, timeInForce, priceTicks, quantity, clientOrderId, accountId);
+        NewOrder order = new NewOrder(
+                symbol, side, type, timeInForce, priceTicks, quantity, clientOrderId, accountId, prevention
+        );
         return new Command(JournalKind.ENTER, order, 0L);
     }
 
@@ -170,6 +183,10 @@ public final class JournalCodec {
             if (index != line.length()) {
                 throw new JournalFormatException("trailing input");
             }
+        }
+
+        private boolean exhausted() {
+            return index >= line.length();
         }
 
         private String field() {

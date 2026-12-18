@@ -5,6 +5,7 @@ import exchange.domain.OrderStatus;
 import exchange.domain.OrderType;
 import exchange.domain.Position;
 import exchange.domain.RejectReason;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 import exchange.domain.Trade;
@@ -16,8 +17,10 @@ import java.util.List;
 
 /**
  * Text form of a {@link BookImage}. Prices stay integer ticks. A null price
- * or a null client order id is {@code -}. The image is what a restart
- * installs; the journal lines after it are applied on top.
+ * or a null client order id is {@code -}. The prevention mode and the prevented
+ * quantity follow the account. An older line that stops at the account allows
+ * the trade and has prevented nothing. The image is what a restart installs;
+ * the journal lines after it are applied on top.
  */
 public final class ImageCodec {
     private ImageCodec() {
@@ -58,6 +61,8 @@ public final class ImageCodec {
             }
             text.append(' ').append(order.sequence()).append(' ');
             LineText.appendField(text, order.accountId());
+            text.append(' ').append(order.prevention().name());
+            text.append(' ').append(order.preventedQuantity());
             text.append('\n');
         }
         for (Position position : image.positions()) {
@@ -221,11 +226,19 @@ public final class ImageCodec {
         long sequence = positive(cursor.number(), "sequence");
         cursor.space();
         String account = required(cursor.field(), "account");
+        SelfTradeMode prevention = SelfTradeMode.ALLOW;
+        long prevented = 0;
+        if (!cursor.exhausted()) {
+            cursor.space();
+            prevention = word(SelfTradeMode.class, cursor.word());
+            cursor.space();
+            prevented = nonNegative(cursor.number(), "prevented quantity");
+        }
         cursor.expectEnd();
         try {
             return new Order(
                     id, clientOrderId, symbol, side, type, timeInForce, price,
-                    quantity, executed, status, reject, sequence, account
+                    quantity, executed, status, reject, sequence, account, prevention, prevented
             );
         } catch (RuntimeException ex) {
             throw new DurableException("order " + id + " is not valid");

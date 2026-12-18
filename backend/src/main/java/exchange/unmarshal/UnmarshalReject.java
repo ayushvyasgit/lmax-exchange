@@ -15,5 +15,6 @@ public enum UnmarshalReject {
     QUANTITY,
     CLIENT_ORDER_ID,
     ACCOUNT,
+    PREVENTION,
     ORDER_ID
 }

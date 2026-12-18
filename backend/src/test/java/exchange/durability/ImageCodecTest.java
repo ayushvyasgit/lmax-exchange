@@ -4,6 +4,7 @@ import exchange.domain.NewOrder;
 import exchange.domain.Order;
 import exchange.domain.OrderStatus;
 import exchange.domain.OrderType;
+import exchange.domain.SelfTradeMode;
 import exchange.domain.Side;
 import exchange.domain.TimeInForce;
 import exchange.engine.MatchingEngine;
@@ -74,6 +75,42 @@ class ImageCodecTest {
         restored.install(decoded);
         assertEquals(image, restored.image());
         assertEquals(image.depth("BTC-USD"), restored.depth("BTC-USD", 10));
+    }
+
+    @Test
+    void anOlderOrderLineAllowsTheTradeAndAPreventedQuantityRoundTrips() {
+        String older = """
+                IMAGE 1
+                CURSORS 2 1 3
+                ORDER 1 - 7:BTC-USD BUY LIMIT GTC 100 1 0 NEW - 1 4:DESK
+                BOOK 7:BTC-USD 2 1 1
+                END
+                """;
+        BookImage decoded = ImageCodec.decode(older);
+        assertEquals(SelfTradeMode.ALLOW, decoded.order(1).prevention());
+        assertEquals(0, decoded.order(1).preventedQuantity());
+        assertEquals(1, decoded.order(1).leavesQuantity());
+
+        Order prevented = new Order(
+                1, null, "BTC-USD", Side.BUY, OrderType.LIMIT, TimeInForce.GTC,
+                100L, 10, 2, OrderStatus.PARTIALLY_FILLED, null, 4, "DESK", SelfTradeMode.DECREMENT, 3
+        );
+        BookImage image = new BookImage(2, 1, 5, List.of(prevented), List.of(), List.of(
+                new SymbolBook("BTC-USD", 4, List.of(1L), List.of())
+        ));
+        String text = ImageCodec.encode(image);
+        assertTrue(text.contains("DECREMENT 3"));
+        assertEquals(image, ImageCodec.decode(text));
+        assertEquals(5, ImageCodec.decode(text).order(1).leavesQuantity());
+
+        MatchingEngine engine = MatchingEngine.withDefaults();
+        engine.submit(new NewOrder(
+                "ETH-USD", Side.SELL, OrderType.LIMIT, TimeInForce.GTC, 350_000L, 2, "offer", "TAKER", SelfTradeMode.CANCEL_BOTH
+        ));
+        BookImage resting = engine.image();
+        assertEquals(SelfTradeMode.CANCEL_BOTH, resting.order(1).prevention());
+        assertEquals(0, resting.order(1).preventedQuantity());
+        assertEquals(resting, ImageCodec.decode(ImageCodec.encode(resting)));
     }
 
     @Test
