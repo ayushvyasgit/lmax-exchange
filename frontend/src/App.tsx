@@ -31,6 +31,7 @@ const EMPTY_TICKET: TicketValue = {
   side: "BUY",
   type: "LIMIT",
   timeInForce: "GTC",
+  prevention: "ALLOW",
   price: "",
   quantity: "1",
 };

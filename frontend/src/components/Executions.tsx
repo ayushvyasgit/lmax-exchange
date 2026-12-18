@@ -1,4 +1,5 @@
 import type { ExecutionReport } from "../types";
+import { preventionText } from "../lib/prevention";
 import { formatQuantity } from "../lib/price";
 
 export function Executions({ reports }: { reports: ExecutionReport[] }) {
@@ -20,6 +21,7 @@ export function Executions({ reports }: { reports: ExecutionReport[] }) {
               </span>
               <small>
                 #{report.orderId} · {report.orderStatus}
+                {preventionText(report) ? ` · ${preventionText(report)}` : ""}
               </small>
             </li>
           ))}

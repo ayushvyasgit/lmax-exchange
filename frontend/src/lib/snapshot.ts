@@ -52,8 +52,9 @@ export function describeCheck(report: SnapshotCheck, appendedNow: number | null)
 export function formatResting(order: Order): string {
   const price = order.price == null ? "MKT" : order.price;
   const account = order.accountId ? ` ${order.accountId}` : "";
+  const mode = order.prevention && order.prevention !== "ALLOW" ? ` ${order.prevention}` : "";
   const open = order.leavesQuantity === order.quantity ? `${order.quantity}` : `${order.leavesQuantity}/${order.quantity}`;
-  return `${order.side} ${open} @ ${price}${account}`;
+  return `${order.side} ${open} @ ${price}${account}${mode}`;
 }
 
 export function restingHere(snapshot: BookSnapshot, symbol: string): Order[] {

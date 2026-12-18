@@ -127,6 +127,54 @@ describe("applyStream", () => {
     expect(filled.orders).toHaveLength(0);
   });
 
+  it("keeps a decremented order and drops one that prevention cancelled", () => {
+    const opened = applyStream(
+      emptyDesk(),
+      { type: "execution", report: report({ execType: "NEW", orderStatus: "NEW", prevention: "DECREMENT" }) },
+      context,
+    );
+    const reduced = applyStream(
+      opened,
+      {
+        type: "execution",
+        report: report({
+          execType: "PREVENTED",
+          orderStatus: "NEW",
+          prevention: "DECREMENT",
+          lastQuantity: 1,
+          leavesQuantity: 1,
+          preventedQuantity: 1,
+          text: "self-trade prevented: quantity decremented",
+          sequence: 5,
+        }),
+      },
+      context,
+    );
+    expect(reduced.orders).toHaveLength(1);
+    expect(reduced.orders[0]?.leavesQuantity).toBe(1);
+    expect(reduced.orders[0]?.preventedQuantity).toBe(1);
+    expect(reduced.orders[0]?.prevention).toBe("DECREMENT");
+
+    const cancelled = applyStream(
+      reduced,
+      {
+        type: "execution",
+        report: report({
+          execType: "PREVENTED",
+          orderStatus: "CANCELLED",
+          prevention: "CANCEL_AGGRESSOR",
+          lastQuantity: 1,
+          leavesQuantity: 0,
+          preventedQuantity: 2,
+          sequence: 6,
+        }),
+      },
+      context,
+    );
+    expect(cancelled.orders).toHaveLength(0);
+    expect(cancelled.reports[0]?.execType).toBe("PREVENTED");
+  });
+
   it("ignores another account and marks a short from the touch", () => {
     const ignored = applyStream(
       emptyDesk(),

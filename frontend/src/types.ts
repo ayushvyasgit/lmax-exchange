@@ -1,6 +1,7 @@
 export type Side = "BUY" | "SELL";
 export type OrderType = "LIMIT" | "MARKET";
 export type TimeInForce = "GTC" | "IOC" | "FOK";
+export type SelfTradeMode = "ALLOW" | "CANCEL_RESTING" | "CANCEL_AGGRESSOR" | "CANCEL_BOTH" | "DECREMENT";
 export type OrderStatus =
   | "NEW"
   | "PARTIALLY_FILLED"
@@ -8,7 +9,7 @@ export type OrderStatus =
   | "CANCELLED"
   | "EXPIRED"
   | "REJECTED";
-export type ExecType = "NEW" | "TRADE" | "CANCELLED" | "EXPIRED" | "REJECTED";
+export type ExecType = "NEW" | "TRADE" | "CANCELLED" | "EXPIRED" | "REJECTED" | "PREVENTED";
 export type RejectReason =
   | "INVALID_QUANTITY"
   | "INVALID_PRICE"
@@ -63,6 +64,8 @@ export interface Order {
   status: OrderStatus;
   rejectReason: RejectReason | null;
   sequence: number;
+  prevention?: SelfTradeMode;
+  preventedQuantity?: number;
 }
 
 export interface Trade {
@@ -109,6 +112,8 @@ export interface ExecutionReport {
   rejectReason: RejectReason | null;
   text: string | null;
   sequence: number;
+  prevention?: SelfTradeMode;
+  preventedQuantity?: number;
 }
 
 export interface PlaceOrderRequest {
@@ -120,6 +125,7 @@ export interface PlaceOrderRequest {
   quantity: number;
   clientOrderId?: string;
   accountId?: string;
+  prevention?: SelfTradeMode;
 }
 
 export interface PlaceOrderResponse {
@@ -199,6 +205,7 @@ export interface JournalEntry {
   quantity: number | null;
   clientOrderId: string | null;
   accountId: string | null;
+  prevention?: SelfTradeMode | null;
   cancelOrderId: number | null;
   sealed: boolean;
   applied: boolean;
@@ -293,6 +300,7 @@ export interface DecodedCommand {
   quantity: number | null;
   clientOrderId: string | null;
   accountId: string | null;
+  prevention?: SelfTradeMode | null;
   cancelOrderId: number | null;
   line: string;
 }

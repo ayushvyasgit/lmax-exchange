@@ -64,6 +64,10 @@ describe("decoded command text", () => {
     expect(describeDecoded(command({ kind: "CANCEL", cancelOrderId: 15, symbol: null, side: null }))).toBe(
       "CANCEL 15",
     );
+    expect(describeDecoded(command({ prevention: "CANCEL_BOTH" }))).toBe(
+      "BUY 1 BTC-USD @ 100.00 LIMIT GTC · DESK · desk · CANCEL_BOTH",
+    );
+    expect(describeDecoded(command({ prevention: "ALLOW" }))).toBe("BUY 1 BTC-USD @ 100.00 LIMIT GTC · DESK · desk");
   });
 
   it("agrees only when the index and the bytes match", () => {

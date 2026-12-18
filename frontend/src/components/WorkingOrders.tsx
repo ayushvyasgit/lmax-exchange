@@ -1,4 +1,5 @@
 import type { Order } from "../types";
+import { preventionLabel, preventedQuantity } from "../lib/prevention";
 import { formatQuantity } from "../lib/price";
 
 export function WorkingOrders({
@@ -31,6 +32,8 @@ export function WorkingOrders({
                 <th>Qty</th>
                 <th>Filled</th>
                 <th>Open</th>
+                <th>Prevented</th>
+                <th>Mode</th>
                 <th>Status</th>
                 <th />
               </tr>
@@ -44,6 +47,8 @@ export function WorkingOrders({
                   <td>{formatQuantity(order.quantity)}</td>
                   <td>{formatQuantity(order.executedQuantity)}</td>
                   <td>{formatQuantity(order.leavesQuantity)}</td>
+                  <td>{formatQuantity(preventedQuantity(order))}</td>
+                  <td>{preventionLabel(order.prevention)}</td>
                   <td>{order.status}</td>
                   <td>
                     <button type="button" onClick={() => onCancel(order.id)} disabled={busyId === order.id}>

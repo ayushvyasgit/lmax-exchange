@@ -1,4 +1,5 @@
 import type { DecodedCommand, ReplicaEntry, UnmarshalStatus } from "../types";
+import { preventionSuffix } from "./prevention";
 
 export function describeDecoded(command: DecodedCommand): string {
   if (command.kind === "CANCEL") {
@@ -8,7 +9,7 @@ export function describeDecoded(command: DecodedCommand): string {
   const account = command.accountId ? ` · ${command.accountId}` : "";
   const client = command.clientOrderId ? ` · ${command.clientOrderId}` : "";
   const quantity = command.quantity ?? 0;
-  return `${command.side} ${quantity} ${command.symbol} @ ${price} ${command.type} ${command.timeInForce}${account}${client}`;
+  return `${command.side} ${quantity} ${command.symbol} @ ${price} ${command.type} ${command.timeInForce}${account}${client}${preventionSuffix(command.prevention)}`;
 }
 
 export function decodedAgrees(

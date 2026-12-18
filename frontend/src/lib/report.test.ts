@@ -57,5 +57,24 @@ describe("describeExecution", () => {
       order: order({ status: "EXPIRED", side: "SELL", executedQuantity: 1, leavesQuantity: 2 }),
       trades: [trade({ quantity: 1, aggressorSide: "SELL" })],
     }))).toBe("Sold 1 @ 100.00; remainder closed");
+    expect(describeExecution(response({
+      order: order({
+        status: "CANCELLED",
+        prevention: "DECREMENT",
+        preventedQuantity: 4,
+        leavesQuantity: 0,
+        executedQuantity: 0,
+      }),
+    }))).toBe("Self-trade prevented. 4 removed.");
+    expect(describeExecution(response({
+      order: order({
+        status: "FILLED",
+        prevention: "DECREMENT",
+        preventedQuantity: 2,
+        executedQuantity: 3,
+        leavesQuantity: 0,
+      }),
+      trades: [trade({ quantity: 3 })],
+    }))).toBe("Bought 3 @ 100.00. 2 removed.");
   });
 });

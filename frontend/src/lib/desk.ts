@@ -179,5 +179,7 @@ function orderFromReport(report: ExecutionReport): Order | null {
     status: report.orderStatus,
     rejectReason: report.rejectReason,
     sequence: report.sequence,
+    prevention: report.prevention,
+    preventedQuantity: report.preventedQuantity ?? 0,
   };
 }

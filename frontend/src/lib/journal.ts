@@ -1,4 +1,5 @@
 import type { JournalEntry, JournalSnapshot, ReplayReport } from "../types";
+import { preventionSuffix } from "./prevention";
 
 export function formatCommand(entry: JournalEntry): string {
   if (entry.kind === "CANCEL") {
@@ -9,7 +10,7 @@ export function formatCommand(entry: JournalEntry): string {
   const account = entry.accountId ? ` ${entry.accountId}` : "";
   const client = entry.clientOrderId ? ` (${entry.clientOrderId})` : "";
   const quantity = entry.quantity ?? 0;
-  return `ENTER ${entry.side ?? "?"} ${quantity}${price} ${entry.symbol ?? ""}${account}${client}`.trim();
+  return `ENTER ${entry.side ?? "?"} ${quantity}${price} ${entry.symbol ?? ""}${account}${client}${preventionSuffix(entry.prevention)}`.trim();
 }
 
 export function formatResult(entry: JournalEntry): string {

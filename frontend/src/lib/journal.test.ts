@@ -66,6 +66,10 @@ describe("journal text", () => {
       "CANCEL #9 ETH-USD",
     );
     expect(formatCommand(entry({ kind: "CANCEL", symbol: null, side: null, cancelOrderId: 3 }))).toBe("CANCEL #3");
+    expect(formatCommand(entry({ prevention: "ALLOW" }))).toBe("ENTER BUY 2 @ 65000.00 BTC-USD DESK (desk-1)");
+    expect(formatCommand(entry({ prevention: "DECREMENT" }))).toBe(
+      "ENTER BUY 2 @ 65000.00 BTC-USD DESK (desk-1) · DECREMENT",
+    );
   });
 
   it("formats a fill, a reject, a fault, and an open record", () => {

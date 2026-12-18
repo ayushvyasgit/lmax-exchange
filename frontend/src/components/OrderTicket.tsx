@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import type { Account, Instrument, OrderType, PlaceOrderRequest, Side, TimeInForce } from "../types";
+import type { Account, Instrument, OrderType, PlaceOrderRequest, SelfTradeMode, Side, TimeInForce } from "../types";
+import { PREVENTION_MODES, preventionDetail } from "../lib/prevention";
 import { formatTicks } from "../lib/price";
 import { hasErrors, validateTicket, type TicketErrors } from "../lib/validate";
 
@@ -7,6 +8,7 @@ export interface TicketValue {
   side: Side;
   type: OrderType;
   timeInForce: TimeInForce;
+  prevention: SelfTradeMode;
   price: string;
   quantity: string;
 }
@@ -59,6 +61,7 @@ export function OrderTicket({
       side: value.side,
       type: value.type,
       timeInForce: value.timeInForce,
+      prevention: value.prevention,
       quantity: Number(value.quantity.trim()),
     };
     if (value.type === "LIMIT") {
@@ -152,6 +155,23 @@ export function OrderTicket({
           </select>
         </label>
       ) : null}
+
+      <label className="field">
+        <span>Self-trade prevention</span>
+        <select
+          aria-label="Self-trade prevention"
+          value={value.prevention}
+          disabled={busy}
+          onChange={(event) => patch({ prevention: event.target.value as SelfTradeMode })}
+        >
+          {PREVENTION_MODES.map((item) => (
+            <option key={item.mode} value={item.mode}>
+              {item.label}
+            </option>
+          ))}
+        </select>
+        <small>{preventionDetail(value.prevention)}</small>
+      </label>
 
       <label className="field">
         <span>Time in force</span>

@@ -168,5 +168,8 @@ describe("snapshot copy", () => {
     expect(positionsHere(snapshot, "BTC-USD")).toHaveLength(1);
     expect(formatResting(bid)).toBe("BUY 3/5 @ 99.00 DESK");
     expect(formatResting({ ...other, price: null, type: "MARKET" })).toBe("BUY 5 @ MKT DESK");
+    expect(formatResting({ ...bid, prevention: "DECREMENT", preventedQuantity: 2 })).toBe(
+      "BUY 3/5 @ 99.00 DESK DECREMENT",
+    );
   });
 });
