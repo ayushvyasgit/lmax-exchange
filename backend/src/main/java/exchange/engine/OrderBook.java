@@ -109,19 +109,38 @@ final class OrderBook {
         }
     }
 
-    /** Quantity available to this aggressor at crossing prices. Stops once the order could be filled. */
-    long crossingQuantity(Order aggressor) {
-        long available = 0;
+    /**
+     * Resting orders that this aggressor could reach, best price first and oldest
+     * first within a price. The list is a snapshot. Later prevention walks it in order.
+     */
+    List<Order> crossingOrders(Order aggressor) {
+        if (aggressor.leavesQuantity() <= 0) {
+            return List.of();
+        }
+        List<Order> found = new ArrayList<>();
         for (PriceLevel level : opposite(aggressor.side()).values()) {
             if (!crosses(aggressor, level.priceTicks())) {
                 break;
             }
-            available = Math.addExact(available, level.totalQuantity());
-            if (available >= aggressor.quantity()) {
-                return available;
-            }
+            level.forEach(found::add);
         }
-        return available;
+        return List.copyOf(found);
+    }
+
+    /** Replaces the head at the order's price. A fully prevented head is removed by the caller. */
+    void replaceResting(Order previous, Order updated) {
+        if (previous.priceTicks() == null) {
+            throw new IllegalStateException("resting order has no price");
+        }
+        NavigableMap<Long, PriceLevel> book = sameSide(previous.side());
+        PriceLevel level = book.get(previous.priceTicks());
+        if (level == null || level.peek() == null || level.peek().id() != previous.id()) {
+            throw new IllegalStateException("resting order is not at the head");
+        }
+        level.replaceHead(previous, updated);
+        if (level.orderCount() == 0) {
+            book.remove(previous.priceTicks());
+        }
     }
 
     /**

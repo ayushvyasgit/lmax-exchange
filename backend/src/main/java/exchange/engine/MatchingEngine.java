@@ -139,11 +139,13 @@ public final class MatchingEngine {
         }
 
         OrderBook book = book(instrument);
-        if (command.timeInForce() == TimeInForce.FOK && book.crossingQuantity(incoming) < incoming.quantity()) {
+        List<Order> crossing = book.crossingOrders(incoming);
+        SelfTradePlan plan = SelfTradePlan.plan(crossing, incoming);
+        if (command.timeInForce() == TimeInForce.FOK && plan.filled() < incoming.quantity()) {
             return storeReject(instrument, incoming.reject(RejectReason.FOK_NOT_FILLABLE));
         }
         boolean takesLiquidityNow = command.type() == OrderType.MARKET || command.timeInForce() == TimeInForce.IOC;
-        if (takesLiquidityNow && book.crossingQuantity(incoming) == 0) {
+        if (takesLiquidityNow && crossing.isEmpty()) {
             return storeReject(instrument, incoming.reject(RejectReason.NO_LIQUIDITY));
         }
 
@@ -155,49 +157,7 @@ public final class MatchingEngine {
         book.noteSequence(sequence);
         reports.add(ExecutionReport.of(incoming, ExecType.NEW, 0, null, null, null, sequence));
 
-        Order aggressor = incoming;
-        while (aggressor.leavesQuantity() > 0) {
-            OrderBook.Take take = book.take(aggressor);
-            if (take == null) {
-                break;
-            }
-            long tradeId = nextTradeId++;
-            long tradeSequence = nextSequence++;
-            Trade trade = new Trade(
-                    tradeId,
-                    instrument.symbol(),
-                    take.priceTicks(),
-                    take.quantity(),
-                    aggressor.id(),
-                    take.resting().id(),
-                    aggressor.side(),
-                    tradeSequence
-            );
-            aggressor = aggressor.fill(take.quantity());
-            orders.put(aggressor.id(), aggressor);
-            orders.put(take.resting().id(), take.resting());
-            book.recordTrade(trade);
-            book.noteSequence(tradeSequence);
-            trades.add(trade);
-            reports.add(ExecutionReport.of(
-                    aggressor, ExecType.TRADE, take.quantity(), take.priceTicks(), tradeId, null, tradeSequence));
-            reports.add(ExecutionReport.of(
-                    take.resting(), ExecType.TRADE, take.quantity(), take.priceTicks(), tradeId, null, tradeSequence));
-            changed.add(positionBook.apply(
-                    aggressor.accountId(),
-                    instrument.symbol(),
-                    aggressor.side(),
-                    take.priceTicks(),
-                    take.quantity(),
-                    tradeSequence));
-            changed.add(positionBook.apply(
-                    take.resting().accountId(),
-                    instrument.symbol(),
-                    aggressor.side().opposite(),
-                    take.priceTicks(),
-                    take.quantity(),
-                    tradeSequence));
-        }
+        Order aggressor = applyPlan(book, instrument, incoming, plan, trades, reports, changed);
 
         if (aggressor.timeInForce() == TimeInForce.FOK && aggressor.leavesQuantity() > 0) {
             throw new IllegalStateException("fill-or-kill order was accepted without a full fill");
@@ -409,6 +369,131 @@ public final class MatchingEngine {
                     "unknown account " + id);
         }
         return id;
+    }
+
+    private Order applyPlan(
+            OrderBook book,
+            Instrument instrument,
+            Order aggressor,
+            SelfTradePlan plan,
+            List<Trade> trades,
+            List<ExecutionReport> reports,
+            List<Position> changed
+    ) {
+        for (SelfTradePlan.Step step : plan.steps()) {
+            aggressor = switch (step.action()) {
+                case TRADE -> take(book, instrument, aggressor, step, trades, reports, changed);
+                case CANCEL_RESTING -> {
+                    cancelResting(book, step, reports);
+                    yield aggressor;
+                }
+                case DECREMENT -> decrement(book, aggressor, step, reports);
+                case STOP -> stopAggressor(book, aggressor, step, reports);
+            };
+        }
+        return aggressor;
+    }
+
+    private Order take(
+            OrderBook book,
+            Instrument instrument,
+            Order aggressor,
+            SelfTradePlan.Step step,
+            List<Trade> trades,
+            List<ExecutionReport> reports,
+            List<Position> changed
+    ) {
+        OrderBook.Take take = book.take(aggressor);
+        if (take == null || take.resting().id() != step.restingOrderId() || take.quantity() != step.quantity()) {
+            throw new IllegalStateException("self-trade plan did not match the book");
+        }
+        long tradeId = nextTradeId++;
+        long tradeSequence = nextSequence++;
+        Trade trade = new Trade(
+                tradeId,
+                instrument.symbol(),
+                take.priceTicks(),
+                take.quantity(),
+                aggressor.id(),
+                take.resting().id(),
+                aggressor.side(),
+                tradeSequence
+        );
+        aggressor = aggressor.fill(take.quantity());
+        orders.put(aggressor.id(), aggressor);
+        orders.put(take.resting().id(), take.resting());
+        book.recordTrade(trade);
+        book.noteSequence(tradeSequence);
+        trades.add(trade);
+        reports.add(ExecutionReport.of(
+                aggressor, ExecType.TRADE, take.quantity(), take.priceTicks(), tradeId, null, tradeSequence));
+        reports.add(ExecutionReport.of(
+                take.resting(), ExecType.TRADE, take.quantity(), take.priceTicks(), tradeId, null, tradeSequence));
+        changed.add(positionBook.apply(
+                aggressor.accountId(),
+                instrument.symbol(),
+                aggressor.side(),
+                take.priceTicks(),
+                take.quantity(),
+                tradeSequence));
+        changed.add(positionBook.apply(
+                take.resting().accountId(),
+                instrument.symbol(),
+                aggressor.side().opposite(),
+                take.priceTicks(),
+                take.quantity(),
+                tradeSequence));
+        return aggressor;
+    }
+
+    private void cancelResting(OrderBook book, SelfTradePlan.Step step, List<ExecutionReport> reports) {
+        Order resting = orders.get(step.restingOrderId());
+        if (resting == null || resting.leavesQuantity() != step.quantity() || !book.cancel(resting)) {
+            throw new IllegalStateException("self-trade plan did not match the book");
+        }
+        Order prevented = resting.prevent(step.quantity());
+        orders.put(prevented.id(), prevented);
+        long sequence = nextSequence++;
+        book.noteSequence(sequence);
+        reports.add(ExecutionReport.of(
+                prevented, ExecType.PREVENTED, step.quantity(), null, null, SelfTradePlan.RESTING_CANCELLED, sequence));
+    }
+
+    private Order decrement(OrderBook book, Order aggressor, SelfTradePlan.Step step, List<ExecutionReport> reports) {
+        Order resting = orders.get(step.restingOrderId());
+        if (resting == null || step.quantity() > resting.leavesQuantity() || step.quantity() > aggressor.leavesQuantity()) {
+            throw new IllegalStateException("self-trade plan did not match the book");
+        }
+        Order updated = resting.prevent(step.quantity());
+        if (updated.isWorking()) {
+            book.replaceResting(resting, updated);
+        } else if (!book.cancel(resting)) {
+            throw new IllegalStateException("self-trade plan did not match the book");
+        }
+        orders.put(updated.id(), updated);
+        aggressor = aggressor.prevent(step.quantity());
+        orders.put(aggressor.id(), aggressor);
+        long sequence = nextSequence++;
+        book.noteSequence(sequence);
+        reports.add(ExecutionReport.of(
+                aggressor, ExecType.PREVENTED, step.quantity(), null, null, SelfTradePlan.DECREMENTED, sequence));
+        reports.add(ExecutionReport.of(
+                updated, ExecType.PREVENTED, step.quantity(), null, null, SelfTradePlan.DECREMENTED, sequence));
+        return aggressor;
+    }
+
+    private Order stopAggressor(OrderBook book, Order aggressor, SelfTradePlan.Step step, List<ExecutionReport> reports) {
+        if (aggressor.leavesQuantity() != step.quantity()) {
+            throw new IllegalStateException("self-trade plan did not match the book");
+        }
+        long removed = aggressor.leavesQuantity();
+        aggressor = aggressor.prevent(removed);
+        orders.put(aggressor.id(), aggressor);
+        long sequence = nextSequence++;
+        book.noteSequence(sequence);
+        reports.add(ExecutionReport.of(
+                aggressor, ExecType.PREVENTED, removed, null, null, SelfTradePlan.AGGRESSOR_CANCELLED, sequence));
+        return aggressor;
     }
 
     private MatchResult storeReject(Instrument instrument, Order rejected) {
