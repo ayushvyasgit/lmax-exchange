@@ -1,8 +1,10 @@
 package exchange.domain;
 
 /**
- * One lifecycle event for an order: acceptance, a fill, a cancel, an expiry, or a reject.
+ * One lifecycle event for an order: acceptance, a fill, a cancel, an expiry, a reject,
+ * or quantity removed by self-trade prevention.
  * {@code sequence} is the engine sequence of this event, which can be later than the order's accept sequence.
+ * {@code preventedQuantity} is the total removed from the order so far, not just this event.
  */
 public record ExecutionReport(
         long orderId,
@@ -23,7 +25,9 @@ public record ExecutionReport(
         RejectReason rejectReason,
         String text,
         long sequence,
-        String accountId
+        String accountId,
+        SelfTradeMode prevention,
+        long preventedQuantity
 ) {
     public ExecutionReport {
         if (orderId <= 0 || sequence <= 0) {
@@ -44,6 +48,13 @@ public record ExecutionReport(
         if (execType == ExecType.TRADE && (lastQuantity <= 0 || lastPriceTicks == null || tradeId == null)) {
             throw new IllegalArgumentException("a trade report needs a price, a quantity, and a trade id");
         }
+        if (execType == ExecType.PREVENTED && lastQuantity <= 0) {
+            throw new IllegalArgumentException("a prevention report needs the quantity removed");
+        }
+        if (preventedQuantity < 0) {
+            throw new IllegalArgumentException("prevented quantity must not be negative");
+        }
+        prevention = SelfTradeMode.canonical(prevention);
         accountId = AccountIds.canonical(accountId);
         if (accountId == null) {
             throw new IllegalArgumentException("account id is required");
@@ -78,7 +89,9 @@ public record ExecutionReport(
                 order.rejectReason(),
                 text,
                 sequence,
-                order.accountId()
+                order.accountId(),
+                order.prevention(),
+                order.preventedQuantity()
         );
     }
 }

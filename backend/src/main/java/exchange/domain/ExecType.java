@@ -5,5 +5,7 @@ public enum ExecType {
     TRADE,
     CANCELLED,
     EXPIRED,
-    REJECTED
+    REJECTED,
+    /** Quantity removed because it would have traded with the same account. */
+    PREVENTED
 }
